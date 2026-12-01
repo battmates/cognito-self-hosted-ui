@@ -7,6 +7,7 @@
     @if(session('portal.notice'))<p role="status" class="portal-card border rounded-xl p-4">{{ session('portal.notice') }}</p>@endif
     @if($errors->any())<p role="alert" class="text-[#b56f2f]">{{ $errors->first() }}</p>@endif
     <dialog id="create-user-modal" class="portal-card m-auto w-[calc(100%-2rem)] max-w-3xl rounded-xl border p-0 shadow-2xl backdrop:bg-black/50"><div class="p-6"><div class="flex items-start justify-between gap-4"><div><h2 class="portal-heading text-2xl">Create user</h2><p class="portal-copy mt-2 text-sm">Set the account details and access role.</p></div><button class="portal-copy text-2xl leading-none" type="button" aria-label="Close" onclick="document.getElementById('create-user-modal').close()">×</button></div><form method="POST" action="{{ route('portal.admin.users.create') }}" class="mt-5 grid gap-4 md:grid-cols-2">@csrf
+        @if($errors->createUser->any())<p role="alert" class="text-[#b56f2f] md:col-span-2">{{ $errors->createUser->first() }}</p>@endif
         @foreach(['username'=>'Username','email'=>'Email','given_name'=>'First name','family_name'=>'Last name','phone_number'=>'Phone number'] as $name=>$label)<label class="portal-label">{{ $label }}<input class="portal-input mt-2 block w-full rounded-xl border px-4 py-3" name="{{ $name }}" @if($name==='email') type="email" @endif></label>@endforeach
         @include('portal.partials.role-picker', ['roleValue' => ''])
         <label class="portal-label">Password<input class="portal-input mt-2 block w-full rounded-xl border px-4 py-3" type="password" name="password"></label><label class="portal-label">Confirm password<input class="portal-input mt-2 block w-full rounded-xl border px-4 py-3" type="password" name="password_confirmation"></label>
@@ -23,5 +24,5 @@
     @include('portal.partials.admin-row-actions')
 </main>
 @vite('resources/js/admin-users.js')
-@if($errors->any())<script>document.addEventListener('DOMContentLoaded', () => document.getElementById('create-user-modal')?.showModal());</script>@endif
+@if($errors->createUser->any())<script>document.addEventListener('DOMContentLoaded', () => document.getElementById('create-user-modal')?.showModal());</script>@endif
 @endsection

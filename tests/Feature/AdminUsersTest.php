@@ -37,7 +37,7 @@ class AdminUsersTest extends TestCase
         $this->withSession($this->adminSession())->from('/admin/users')->post('/admin/users/create', [
             'username' => 'taken-user', 'email' => 'new@example.com',
             'password' => 'Password123!', 'password_confirmation' => 'Password123!',
-        ])->assertRedirect('/admin/users')->assertSessionHasErrors([
+        ])->assertRedirect('/admin/users')->assertSessionHasErrorsIn('createUser', [
             'create' => 'This username is already taken. Please choose another username.',
         ]);
     }
@@ -66,6 +66,23 @@ class AdminUsersTest extends TestCase
         $session = $this->adminSession();$session['_previous']['url'] = route('portal.admin.roles');
         $this->withSession($session)->post('/admin/users', ['username' => 'target', 'action' => 'confirm', 'return_to' => 'list', 'field' => 'email', 'q' => 'johan'])
             ->assertRedirect(route('portal.admin.users', ['field' => 'email', 'q' => 'johan']))->assertSessionHasErrors('confirm_action');
+    }
+
+    public function test_failed_email_verification_does_not_open_the_create_user_dialog(): void
+    {
+        $this->mock(CognitoDirectory::class, function ($mock) {
+            $mock->shouldReceive('get')->andReturn($this->actor());
+            $mock->shouldReceive('isAdministrator')->andReturn(true);
+            $mock->shouldReceive('manage')->once()->andThrow(new \RuntimeException('This user no longer exists.'));
+            $mock->shouldReceive('search')->once()->andReturn(['Users' => []]);
+        });
+
+        $this->withSession($this->adminSession())->followingRedirects()->post('/admin/users', [
+            'username' => 'target', 'action' => 'verify_email', 'confirm_action' => 1,
+            'user_subject' => '3f9c02d5-79f6-4130-8cca-00ac47fbab20', 'verification_email' => 'target@example.com',
+            'return_to' => 'list',
+        ])->assertOk()->assertSee('This user no longer exists.')
+            ->assertDontSee("document.getElementById('create-user-modal')?.showModal()", false);
     }
 
     #[DataProvider('confirmationStatuses')]
@@ -163,7 +180,7 @@ class AdminUsersTest extends TestCase
                 ['Name' => 'email_verified', 'Value' => 'false'],
             ]]));
         if ($status === 302) {
-            $client->shouldReceive('adminUpdateUserAttributes')->once()->with(\Mockery::on(fn ($p) => $p['Username'] === $subject
+            $client->shouldReceive('adminUpdateUserAttributes')->once()->with(\Mockery::on(fn ($p) => $p['Username'] === 'target'
                 && $p['UserAttributes'] === [['Name' => 'email_verified', 'Value' => 'true']]))->andReturn(new Result);
             $this->withSession($this->adminSession())->get('/admin/users?username=target')->assertOk()
                 ->assertSee('value="verify_email"', false)->assertSee('name="verification_email" value="target@example.com"', false);

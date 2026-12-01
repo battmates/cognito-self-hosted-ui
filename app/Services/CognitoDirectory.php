@@ -276,7 +276,7 @@ class CognitoDirectory
 
         $this->call('adminUpdateUserAttributes', [
             'UserPoolId' => config('services.cognito.user_pool_id'),
-            'Username' => ($target['UserStatus'] ?? null) === 'EXTERNAL_PROVIDER' ? $username : $subject,
+            'Username' => $target['Username'],
             'UserAttributes' => [['Name' => 'email_verified', 'Value' => 'true']],
         ], [
             'AliasExistsException' => 'This email address is already in use by another sign-in account.',

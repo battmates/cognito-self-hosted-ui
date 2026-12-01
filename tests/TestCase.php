@@ -11,6 +11,7 @@ abstract class TestCase extends BaseTestCase
     {
         parent::setUp();
         Http::preventStrayRequests();
-        config(['migration.enabled' => false, 'sso.management_writes_enabled' => false]);
+        config(['migration.enabled' => false, 'migration.password_recovery_enabled' => false,
+            'migration.providers.cloud.enabled' => false, 'migration.providers.wordpress.enabled' => false, 'sso.management_writes_enabled' => false]);
     }
 }

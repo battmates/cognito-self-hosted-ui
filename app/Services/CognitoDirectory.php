@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Exceptions\CognitoException;
 use App\Exceptions\MigrationPasswordRequiredException;
 use Aws\CognitoIdentityProvider\CognitoIdentityProviderClient;
 use Aws\Exception\AwsException;
@@ -144,9 +145,13 @@ class CognitoDirectory
         return $this->resolveUsername($identifier) !== null;
     }
 
-    public function resolveUsername(string $identifier): ?string
+    public function resolveUsername(string $identifier, ?string $expectedEmail = null): ?string
     {
         if ($user = $this->get($identifier)) {
+            if ($expectedEmail !== null && strcasecmp($this->attributes($user)['email'] ?? '', $expectedEmail) !== 0) {
+                return null;
+            }
+
             return $user['Username'] ?? $identifier;
         }
         if (filter_var($identifier, FILTER_VALIDATE_EMAIL)) {
@@ -159,7 +164,37 @@ class CognitoDirectory
             throw new RuntimeException('More than one account matches this identifier. Please contact support.');
         }
 
-        return $page['Users'][0]['Username'] ?? null;
+        $user = $page['Users'][0] ?? null;
+        if ($user && $expectedEmail !== null && strcasecmp($this->attributes($user)['email'] ?? '', $expectedEmail) !== 0) {
+            return null;
+        }
+
+        return $user['Username'] ?? null;
+    }
+
+    /** Only account creation may allocate a new name; existing-account flows use resolveUsername. */
+    public function createWithUniqueUsername(string $base, callable $create): string
+    {
+        for ($attempt = 1; $attempt <= 100; $attempt++) {
+            $suffix = $attempt === 1 ? '' : '_'.$attempt;
+            $username = mb_substr($base, 0, 128 - strlen($suffix)).$suffix;
+            if ($this->hasIdentity($username)) {
+                continue;
+            }
+            try {
+                $create($username);
+
+                return $username;
+            } catch (AwsException|CognitoException $exception) {
+                $type = $exception instanceof AwsException ? $exception->getAwsErrorCode() : $exception->awsType;
+                if (preg_match('/(?:^|[#.])UsernameExistsException(?::.*)?$/', (string) $type)) {
+                    continue;
+                }
+                throw $exception;
+            }
+        }
+
+        throw new RuntimeException('A unique username could not be created. Please contact support.');
     }
 
     public function manage(string $username, string $action, array $input = []): void
@@ -221,18 +256,32 @@ class CognitoDirectory
             'UserAttributes' => collect($attributes)->map(fn ($value, $name) => ['Name' => $name, 'Value' => $value])->values()->all()]);
     }
 
-    public function createUser(array $input, string $actorRole): void
+    public function createUser(array $input, string $actorRole): string
     {
         $this->assertWritesEnabled();
         $this->assertRoleAuthority($actorRole, $input['role'] ?? null);
         $attributes = collect(['email' => $input['email'], 'given_name' => $input['given_name'] ?? null, 'family_name' => $input['family_name'] ?? null,
             'phone_number' => $input['phone_number'] ?? null, 'custom:user_role' => $input['role'] ?? null])->filter(fn ($value) => is_string($value) && $value !== '')
             ->map(fn ($value, $name) => ['Name' => $name, 'Value' => $value])->values()->all();
-        $this->call('adminCreateUser', ['UserPoolId' => config('services.cognito.user_pool_id'), 'Username' => $input['username'], 'TemporaryPassword' => $input['password'],
-            'MessageAction' => 'SUPPRESS', 'UserAttributes' => $attributes]);
-        if (! ($input['temporary'] ?? false)) {
-            $this->call('adminSetUserPassword', ['UserPoolId' => config('services.cognito.user_pool_id'), 'Username' => $input['username'], 'Password' => $input['password'], 'Permanent' => true]);
+        $username = $input['username'];
+        try {
+            $this->client->adminCreateUser([
+                'UserPoolId' => config('services.cognito.user_pool_id'), 'Username' => $username, 'TemporaryPassword' => $input['password'],
+                'MessageAction' => 'SUPPRESS', 'ForceAliasCreation' => false, 'UserAttributes' => $attributes,
+            ]);
+        } catch (AwsException $exception) {
+            throw new RuntimeException(match ($exception->getAwsErrorCode()) {
+                'UsernameExistsException' => 'This username is already taken. Please choose another username.',
+                'AccessDeniedException' => 'The portal’s AWS credentials do not allow this action.',
+                'AliasExistsException' => 'This email address is already in use. Please use the existing account.',
+                default => 'The user could not be created. Please try again.',
+            });
         }
+        if (! ($input['temporary'] ?? false)) {
+            $this->call('adminSetUserPassword', ['UserPoolId' => config('services.cognito.user_pool_id'), 'Username' => $username, 'Password' => $input['password'], 'Permanent' => true]);
+        }
+
+        return $username;
     }
 
     private function assertWritesEnabled(): void
@@ -305,56 +354,47 @@ class CognitoDirectory
 
     private function createMigratedUser(array $identity, string $password, string $failureMessage): string
     {
-        $generateUsername = (bool) filter_var($identity['username'], FILTER_VALIDATE_EMAIL);
-        // An existing email always blocks provisioning. A generated name that
-        // belongs to someone else only causes us to try the next candidate.
-        if ((! $generateUsername && $this->hasIdentity($identity['username'])) || $this->hasIdentity($identity['email'])) {
+        // A username collision belongs to another account; an existing email
+        // still blocks provisioning so migration can never replace that account.
+        if ($this->hasIdentity($identity['email'])) {
             throw new RuntimeException('An account already exists. Sign in to it or contact support.');
         }
-        $base = $this->migrationUsername($identity);
-        for ($attempt = 1; $attempt <= 100; $attempt++) {
-            $username = $base.($attempt === 1 ? '' : '_'.$attempt);
-            if ($generateUsername && $this->hasIdentity($username)) {
-                continue;
-            }
-            $attributes = [
-                ['Name' => 'email', 'Value' => $identity['email']],
-                ['Name' => 'email_verified', 'Value' => 'true'],
-                ['Name' => 'given_name', 'Value' => $identity['given_name']],
-                ['Name' => 'family_name', 'Value' => $identity['family_name']],
-            ];
-            if (($identity['preferred_username'] ?? '') !== '') {
-                $attributes[] = ['Name' => 'preferred_username', 'Value' => $identity['preferred_username']];
-            }
-            try {
+        $username = $this->migrationUsername($identity);
+        try {
+            $username = $this->createWithUniqueUsername($username, function (string $candidate) use ($identity, $password, &$username) {
+                $username = $candidate;
+                $attributes = [
+                    ['Name' => 'email', 'Value' => $identity['email']],
+                    ['Name' => 'email_verified', 'Value' => 'true'],
+                    ['Name' => 'given_name', 'Value' => $identity['given_name']],
+                    ['Name' => 'family_name', 'Value' => $identity['family_name']],
+                ];
+                // Do not attach a taken legacy alias to the newly suffixed account.
+                $preferred = $identity['preferred_username'] ?? '';
+                if ($preferred !== '' && ($preferred === $candidate || ! $this->hasIdentity($preferred))) {
+                    $attributes[] = ['Name' => 'preferred_username', 'Value' => $preferred];
+                }
                 $this->client->adminCreateUser([
-                    'UserPoolId' => config('services.cognito.user_pool_id'), 'Username' => $username,
+                    'UserPoolId' => config('services.cognito.user_pool_id'), 'Username' => $candidate,
                     'TemporaryPassword' => $password, 'MessageAction' => 'SUPPRESS', 'ForceAliasCreation' => false,
                     'UserAttributes' => $attributes,
                 ]);
-            } catch (AwsException $exception) {
-                // Another signup may take the name after our directory check.
-                // Retry only a username collision, never an email-alias conflict.
-                if ($generateUsername && $exception->getAwsErrorCode() === 'UsernameExistsException') {
-                    continue;
-                }
-                throw $this->migrationFailure($exception, 'AdminCreateUser', $username, $failureMessage);
-            }
-            try {
-                $this->client->adminSetUserPassword([
-                    'UserPoolId' => config('services.cognito.user_pool_id'), 'Username' => $username,
-                    'Password' => $password, 'Permanent' => true,
-                ]);
-            } catch (AwsException $exception) {
-                // Creation succeeded. Never retry, overwrite or delete this
-                // account if setting its password fails; operator review is needed.
-                throw $this->migrationFailure($exception, 'AdminSetUserPassword', $username, $failureMessage);
-            }
-
-            return $username;
+            });
+        } catch (AwsException $exception) {
+            throw $this->migrationFailure($exception, 'AdminCreateUser', $username, $failureMessage);
+        }
+        // Password setting is deliberately outside the retry callback: creation
+        // has succeeded and a partial failure must never create another account.
+        try {
+            $this->client->adminSetUserPassword([
+                'UserPoolId' => config('services.cognito.user_pool_id'), 'Username' => $username,
+                'Password' => $password, 'Permanent' => true,
+            ]);
+        } catch (AwsException $exception) {
+            throw $this->migrationFailure($exception, 'AdminSetUserPassword', $username, $failureMessage);
         }
 
-        throw new RuntimeException('A unique username could not be created. Please contact support.');
+        return $username;
     }
 
     private function migrationFailure(AwsException $exception, string $operation, string $username, string $fallback): RuntimeException

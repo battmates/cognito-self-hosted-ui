@@ -116,12 +116,12 @@ class AdminUsersController extends Controller
             'role' => ['nullable', 'string', 'max:128'], 'new_role' => ['nullable', 'string', 'max:128'], 'password' => ['required', 'string', 'confirmed', 'max:256'], 'temporary' => ['nullable', 'boolean']]);
         $input['role'] = $this->selectedRole($input);
         try {
-            $directory->createUser($input, $this->actorRole($request, $directory));
+            $username = $directory->createUser($input, $this->actorRole($request, $directory));
         } catch (RuntimeException $e) {
             throw ValidationException::withMessages(['create' => $e->getMessage()]);
         }
 
-        return redirect()->route('portal.admin.users', ['username' => $input['username']])->with('portal.notice', 'User created successfully.');
+        return redirect()->route('portal.admin.users', ['username' => $username])->with('portal.notice', 'User created successfully.');
     }
 
     public function attributes(Request $request, CognitoDirectory $directory)

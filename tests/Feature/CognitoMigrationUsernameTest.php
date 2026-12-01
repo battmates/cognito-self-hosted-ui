@@ -83,6 +83,7 @@ class CognitoMigrationUsernameTest extends TestCase
         $client = $this->mock(CognitoIdentityProviderClient::class);
         $directory = $this->directory($client);
         $directory->shouldReceive('hasIdentity')->once()->with('wp_123')->andReturn(false);
+        $directory->shouldReceive('hasIdentity')->once()->with('legacy-user')->andReturn(false);
         $directory->shouldReceive('hasIdentity')->once()->with('person@example.com')->andReturn(false);
         $client->shouldReceive('adminCreateUser')->once()->with(Mockery::on(fn ($input) => $input['Username'] === 'wp_123'
             && array_column($input['UserAttributes'], 'Value', 'Name')['preferred_username'] === 'legacy-user'))->andReturn(new Result);

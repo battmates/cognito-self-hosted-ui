@@ -43,6 +43,7 @@ class ExampleTest extends TestCase
 
     public function test_login_shows_cognito_error_message(): void
     {
+        $this->mock(\App\Services\CognitoDirectory::class)->shouldReceive('resolveUsername')->with('backstage-user')->andReturn(null);
         Config::set('services.cognito.region', 'eu-west-2');
         Config::set('services.cognito.client_id', 'client-123');
         Config::set('services.cognito.client_secret', 'secret-123');

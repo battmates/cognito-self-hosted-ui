@@ -24,6 +24,24 @@ class AdminUsersTest extends TestCase
             'UserAttributes' => [['Name' => 'custom:user_role', 'Value' => $role]]];
     }
 
+    public function test_creation_rejects_a_taken_username_without_retrying_or_setting_a_password(): void
+    {
+        config(['sso.management_writes_enabled' => true]);
+        $client = $this->mock(CognitoIdentityProviderClient::class);
+        $client->shouldReceive('adminGetUser')->once()->with(\Mockery::on(fn ($input) => $input['Username'] === 'admin-user'))
+            ->andReturn(new Result($this->actor()));
+        $client->shouldReceive('adminCreateUser')->once()->with(\Mockery::on(fn ($input) => $input['Username'] === 'taken-user'))
+            ->andThrow(new AwsException('Taken', new Command('AdminCreateUser'), ['code' => 'UsernameExistsException']));
+        $client->shouldNotReceive('adminSetUserPassword');
+
+        $this->withSession($this->adminSession())->from('/admin/users')->post('/admin/users/create', [
+            'username' => 'taken-user', 'email' => 'new@example.com',
+            'password' => 'Password123!', 'password_confirmation' => 'Password123!',
+        ])->assertRedirect('/admin/users')->assertSessionHasErrors([
+            'create' => 'This username is already taken. Please choose another username.',
+        ]);
+    }
+
     public function test_failed_confirmation_returns_to_the_profile_even_after_a_roles_lookup(): void
     {
         $this->mock(CognitoDirectory::class, function ($mock) {
@@ -237,7 +255,7 @@ class AdminUsersTest extends TestCase
             $mock->shouldReceive('get')->with('admin-user')->twice()->andReturn(['Enabled' => true]);
             $mock->shouldReceive('isAdministrator')->twice()->andReturn(true);
             $mock->shouldReceive('attributes')->with(['Enabled' => true])->twice()->andReturn([]);
-            $mock->shouldReceive('createUser')->once()->with(\Mockery::on(fn ($input) => $input['role'] === 'tutor' && $input['new_role'] === 'tutor'), '')->andReturnNull();
+            $mock->shouldReceive('createUser')->once()->with(\Mockery::on(fn ($input) => $input['role'] === 'tutor' && $input['new_role'] === 'tutor'), '')->andReturn('new-user');
             $mock->shouldReceive('updateAttributes')->once()->with('target', \Mockery::on(fn ($attributes) => $attributes['custom:user_role'] === 'tutor'), '')->andReturnNull();
         });
 

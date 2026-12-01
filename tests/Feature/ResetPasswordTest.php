@@ -13,7 +13,9 @@ class ResetPasswordTest extends TestCase
     {
         parent::setUp();
         config(['services.cognito.region' => 'eu-west-2', 'services.cognito.client_id' => 'test-client']);
-        $this->mock(CognitoDirectory::class)->shouldReceive('migrationPasswordPolicy')->andReturn([
+        $directory = $this->mock(CognitoDirectory::class);
+        $directory->shouldReceive('resolveUsername')->andReturnUsing(fn ($identifier) => $identifier)->byDefault();
+        $directory->shouldReceive('migrationPasswordPolicy')->andReturn([
             'minimum_length' => 12, 'uppercase' => true, 'lowercase' => true, 'numbers' => true, 'symbols' => true,
         ]);
     }

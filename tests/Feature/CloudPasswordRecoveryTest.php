@@ -40,9 +40,9 @@ class CloudPasswordRecoveryTest extends TestCase
         config(['services.cognito.region' => 'eu-west-2', 'services.cognito.client_id' => 'test-client', 'services.cognito.client_secret' => 'test-secret']);
         $this->fakeRecovery(['authenticated' => false, 'user' => $this->user() + ['role' => 'administrator']]);
         $directory = $this->mock(CognitoDirectory::class);
-        $directory->shouldReceive('hasIdentity')->once()->with('person@example.com')->andReturn(false);
-        $directory->shouldReceive('resolveUsername')->with('cloud-user')->once()->andReturn(null);
-        $directory->shouldReceive('resolveUsername')->with('person@example.com')->once()->andReturn(null);
+        $directory->shouldReceive('resolveUsername')->once()->with('person@example.com')->andReturn(null);
+        $directory->shouldReceive('resolveUsername')->with('cloud-user', 'person@example.com')->once()->andReturn(null);
+        $directory->shouldReceive('resolveUsername')->with('person@example.com', 'person@example.com')->once()->andReturn(null);
         $directory->shouldReceive('provisionForPasswordRecovery')->once()->with(Mockery::on(fn ($identity) => $identity === [
             'source' => 'cloud', 'id' => '123', 'username' => 'cloud-user', 'email' => 'person@example.com', 'given_name' => 'Example', 'family_name' => 'User',
         ]))->andReturn('cloud-user');

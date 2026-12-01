@@ -300,7 +300,7 @@ class AuthorizationBrokerTest extends TestCase
         $result = ['user' => $this->auth()['auth']['status']['user'], 'tokens' => $this->auth()['auth']['tokens']];
         $this->mock(CognitoIdentityService::class, function ($mock) use ($result) {
             $mock->shouldReceive('socialProviders')->andReturn([]);
-            $mock->shouldReceive('register')->once()->andReturn(['confirmed' => false]);
+            $mock->shouldReceive('register')->once()->andReturn(['confirmed' => false, 'username' => 'new-user']);
             $mock->shouldReceive('confirmRegistration')->with('new-user', '123456')->once();
             $mock->shouldReceive('login')->once()->andReturn($result);
         });

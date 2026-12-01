@@ -75,7 +75,7 @@ class LegacyMigrationService
                 continue;
             }
             foreach ($this->identityIdentifiers($identity) as $poolIdentifier) {
-                if ($username = $this->directory->resolveUsername($poolIdentifier)) {
+                if ($username = $this->directory->resolveUsername($poolIdentifier, $identity['email'])) {
                     return $username;
                 }
             }
@@ -151,7 +151,7 @@ class LegacyMigrationService
         return Cache::lock('portal.migrate.'.hash('sha256', strtolower($identity['email'])), 60)->block(3, function () use ($identity) {
             // A concurrent sign-up or migration always wins; do not overwrite it.
             foreach ($this->identityIdentifiers($identity) as $poolIdentifier) {
-                if ($username = $this->directory->resolveUsername($poolIdentifier)) {
+                if ($username = $this->directory->resolveUsername($poolIdentifier, $identity['email'])) {
                     return $username;
                 }
             }

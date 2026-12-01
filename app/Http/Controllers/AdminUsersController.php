@@ -76,12 +76,13 @@ class AdminUsersController extends Controller
         }
         $validator = Validator::make($request->all(), [
             'username' => ['required', 'string', 'max:128'],
-            'action' => ['required', Rule::in(['confirm', 'enable', 'disable', 'set_password', 'sign_out', 'delete'])],
+            'action' => ['required', Rule::in(['confirm', 'enable', 'disable', 'set_password', 'sign_out', 'delete', 'verify_email'])],
             'password' => ['required_if:action,set_password', 'nullable', 'string', 'confirmed', 'max:256'],
             'temporary' => ['nullable', 'boolean'], 'confirm_action' => ['accepted'],
             'return_to' => ['nullable', Rule::in(['list'])],
             'delete_confirmation' => ['required_if:action,delete', 'nullable', 'string', 'max:128', 'same:username'],
-            'user_subject' => ['required_if:action,delete', 'nullable', 'uuid'],
+            'user_subject' => ['required_if:action,delete,verify_email', 'nullable', 'uuid'],
+            'verification_email' => ['required_if:action,verify_email', 'nullable', 'email', 'max:320'],
             'field' => ['nullable', Rule::in(['email', 'username', 'given_name', 'family_name', 'sub'])],
             'q' => ['nullable', 'string', 'max:128'], 'cursor' => ['nullable', 'string', 'max:4096'],
         ]);
@@ -101,12 +102,17 @@ class AdminUsersController extends Controller
         }
         Log::notice('portal.user_management', ['actor' => $actor, 'target' => $input['username'], 'action' => $input['action'], 'outcome' => 'succeeded']);
 
+        $notice = match ($input['action']) {
+            'delete' => 'User deleted successfully.',
+            'verify_email' => 'Email address marked as verified.',
+            default => 'User updated successfully.',
+        };
         $listContext = Arr::only($input, ['field', 'q']);
         if (($input['return_to'] ?? null) === 'list' || $input['action'] === 'delete') {
-            return redirect()->route('portal.admin.users', Arr::except($listContext, 'cursor'))->with('portal.notice', $input['action'] === 'delete' ? 'User deleted successfully.' : 'User updated successfully.');
+            return redirect()->route('portal.admin.users', Arr::except($listContext, 'cursor'))->with('portal.notice', $notice);
         }
 
-        return redirect()->route('portal.admin.users', [...$listContext, 'username' => $input['username']])->with('portal.notice', 'User updated successfully.');
+        return redirect()->route('portal.admin.users', [...$listContext, 'username' => $input['username']])->with('portal.notice', $notice);
     }
 
     public function create(Request $request, CognitoDirectory $directory)

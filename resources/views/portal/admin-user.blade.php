@@ -8,6 +8,9 @@
     if (($selected['UserStatus'] ?? '') !== 'UNCONFIRMED') {
         unset($actions['confirm']);
     }
+    if (!empty($attributes['sub']) && filter_var($attributes['email'] ?? '', FILTER_VALIDATE_EMAIL) && ($attributes['email_verified'] ?? '') !== 'true') {
+        $actions['verify_email'] = 'Mark email as verified';
+    }
     $defaultAction = isset($actions['confirm']) ? 'confirm' : 'enable';
     $currentAction = array_key_exists(old('action', $defaultAction), $actions) ? old('action', $defaultAction) : $defaultAction;
     $displayName = trim(($attributes['given_name'] ?? '').' '.($attributes['family_name'] ?? ''));
@@ -65,6 +68,12 @@
                     <label class="portal-copy flex gap-2"><input type="checkbox" name="temporary" value="1" @checked(old('temporary')) @disabled($currentAction !== 'set_password')>Require a password change at next sign-in</label>
                 </div>
                 @endif
+                @if(isset($actions['verify_email']))
+                    <div id="admin-email-verification" @if($currentAction !== 'verify_email') hidden @endif>
+                        <input type="hidden" name="verification_email" value="{{ $attributes['email'] }}" @disabled($currentAction !== 'verify_email')>
+                        <p class="portal-copy">Confirm that the user controls <strong class="break-all">{{ $attributes['email'] }}</strong> before marking it as verified.</p>
+                    </div>
+                @endif
                 <div id="admin-delete-fields" @if($currentAction !== 'delete') hidden @endif class="space-y-4 rounded-xl border border-[#edd7b5] bg-[#fff7e8] p-5 text-[#8a3030]">
                     <h3 class="text-lg font-semibold">Permanently delete this user</h3>
                     <p>This permanently removes the sign-in account from the shared user pool and cannot be undone. Records held by the other applications remain.</p>
@@ -82,6 +91,7 @@
 (() => {
     const action = document.getElementById('admin-action');
     const passwordFields = document.getElementById('admin-password-fields');
+    const emailVerification = document.getElementById('admin-email-verification');
     const deleteFields = document.getElementById('admin-delete-fields');
     const button = document.getElementById('admin-apply-action');
     action.addEventListener('change', () => {
@@ -92,6 +102,10 @@
                 input.required = !passwordFields.hidden && input.type === 'password';
                 if (passwordFields.hidden) { if (input.type === 'checkbox') input.checked = false; else input.value = ''; }
             });
+        }
+        if (emailVerification) {
+            emailVerification.hidden = action.value !== 'verify_email';
+            emailVerification.querySelector('input').disabled = emailVerification.hidden;
         }
         deleteFields.hidden = action.value !== 'delete';
         const confirmation = deleteFields.querySelector('input');

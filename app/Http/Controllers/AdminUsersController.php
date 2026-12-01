@@ -117,14 +117,14 @@ class AdminUsersController extends Controller
 
     public function create(Request $request, CognitoDirectory $directory)
     {
-        $input = $request->validate(['username' => ['required', 'string', 'max:128'], 'email' => ['required', 'email', 'max:320'],
+        $input = $request->validateWithBag('createUser', ['username' => ['required', 'string', 'max:128'], 'email' => ['required', 'email', 'max:320'],
             'given_name' => ['nullable', 'string', 'max:128'], 'family_name' => ['nullable', 'string', 'max:128'], 'phone_number' => ['nullable', 'string', 'max:32'],
             'role' => ['nullable', 'string', 'max:128'], 'new_role' => ['nullable', 'string', 'max:128'], 'password' => ['required', 'string', 'confirmed', 'max:256'], 'temporary' => ['nullable', 'boolean']]);
         $input['role'] = $this->selectedRole($input);
         try {
             $username = $directory->createUser($input, $this->actorRole($request, $directory));
         } catch (RuntimeException $e) {
-            throw ValidationException::withMessages(['create' => $e->getMessage()]);
+            throw ValidationException::withMessages(['create' => $e->getMessage()])->errorBag('createUser');
         }
 
         return redirect()->route('portal.admin.users', ['username' => $username])->with('portal.notice', 'User created successfully.');

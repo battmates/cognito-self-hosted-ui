@@ -148,6 +148,50 @@ class AdminUsersTest extends TestCase
         return [['administrator', true], ['admin', true], ['ops_manager', false]];
     }
 
+    #[DataProvider('emailVerificationCases')]
+    public function test_admin_email_verification_checks_role_and_current_email(string $role, string $confirmedEmail, int $status): void
+    {
+        config(['sso.management_writes_enabled' => true]);
+        $subject = '3f9c02d5-79f6-4130-8cca-00ac47fbab20';
+        $client = $this->mock(CognitoIdentityProviderClient::class);
+        $client->shouldReceive('adminGetUser')->with(\Mockery::on(fn ($p) => $p['Username'] === 'admin-user'))
+            ->andReturn(new Result($this->actor($role)));
+        $client->shouldReceive('adminGetUser')->with(\Mockery::on(fn ($p) => $p['Username'] === 'target'))
+            ->andReturn(new Result(['Username' => 'target', 'Enabled' => true, 'UserStatus' => 'CONFIRMED', 'UserAttributes' => [
+                ['Name' => 'sub', 'Value' => $subject],
+                ['Name' => 'email', 'Value' => 'target@example.com'],
+                ['Name' => 'email_verified', 'Value' => 'false'],
+            ]]));
+        if ($status === 302) {
+            $client->shouldReceive('adminUpdateUserAttributes')->once()->with(\Mockery::on(fn ($p) => $p['Username'] === $subject
+                && $p['UserAttributes'] === [['Name' => 'email_verified', 'Value' => 'true']]))->andReturn(new Result);
+            $this->withSession($this->adminSession())->get('/admin/users?username=target')->assertOk()
+                ->assertSee('value="verify_email"', false)->assertSee('name="verification_email" value="target@example.com"', false);
+        } else {
+            $client->shouldNotReceive('adminUpdateUserAttributes');
+        }
+        $response = $this->withSession($this->adminSession())->postJson('/admin/users', [
+            'username' => 'target', 'action' => 'verify_email', 'confirm_action' => 1,
+            'user_subject' => $subject, 'verification_email' => $confirmedEmail,
+        ])->assertStatus($status);
+        if ($status === 302) {
+            $response->assertSessionHas('portal.notice', 'Email address marked as verified.');
+        }
+        if ($status === 422) {
+            $response->assertJsonValidationErrors('action');
+        }
+    }
+
+    public static function emailVerificationCases(): array
+    {
+        return [
+            'full admin' => ['administrator', 'target@example.com', 302],
+            'ops' => ['ops_manager', 'target@example.com', 302],
+            'regular user' => ['basic', 'target@example.com', 403],
+            'stale email' => ['ops_manager', 'old@example.com', 422],
+        ];
+    }
+
     public function test_password_management_rechecks_a_downgraded_actor_before_the_sdk_write(): void
     {
         config(['sso.management_writes_enabled' => true]);

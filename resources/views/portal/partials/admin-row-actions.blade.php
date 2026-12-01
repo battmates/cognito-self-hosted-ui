@@ -1,7 +1,7 @@
 <div id="admin-row-menu" popover="auto" class="portal-card fixed m-0 w-60 max-h-[80vh] overflow-y-auto rounded-xl border p-2" aria-label="User actions">
     <p id="admin-row-menu-user" class="break-all px-3 py-2 text-sm font-semibold"></p>
     <a data-view-profile class="portal-row-menu-item" href="{{ route('portal.admin.users') }}">View profile</a>
-    @foreach(['confirm' => 'Confirm account', ...($canManagePasswords ? ['set_password' => 'Set password'] : []), 'enable' => 'Enable account', 'disable' => 'Disable account', 'sign_out' => 'Sign out all sessions', 'delete' => 'Delete user'] as $action => $label)
+    @foreach(['confirm' => 'Confirm account', 'verify_email' => 'Mark email as verified', ...($canManagePasswords ? ['set_password' => 'Set password'] : []), 'enable' => 'Enable account', 'disable' => 'Disable account', 'sign_out' => 'Sign out all sessions', 'delete' => 'Delete user'] as $action => $label)
         <button type="button" data-row-action="{{ $action }}" @disabled(!$writesEnabled) class="portal-row-menu-item {{ $action === 'delete' ? 'portal-row-menu-item--danger' : '' }}">{{ $label }}</button>
     @endforeach
 </div>
@@ -9,7 +9,7 @@
     <form method="POST" action="{{ route('portal.admin.users.update') }}" class="space-y-5">
         @csrf
         <input type="hidden" name="return_to" value="list">
-        @foreach(['username', 'user_subject', 'action', 'field', 'q'] as $name)<input type="hidden" name="{{ $name }}">@endforeach
+        @foreach(['username', 'user_subject', 'verification_email', 'action', 'field', 'q'] as $name)<input type="hidden" name="{{ $name }}">@endforeach
         <h2 id="admin-row-dialog-title" class="portal-heading text-2xl"></h2>
         <p id="admin-row-dialog-user" class="break-all font-semibold"></p>
         <p id="admin-row-dialog-description" class="portal-copy"></p>
@@ -65,7 +65,11 @@
         url.search = new URLSearchParams({field: search.elements.field.value, q: search.elements.q.value, username: button.dataset.username});
         menu.querySelector('[data-view-profile]').href = url;
         menu.querySelectorAll('[data-row-action]').forEach(action => {
-            action.disabled = !writesEnabled || (action.dataset.rowAction === 'confirm' && button.dataset.userStatus !== 'UNCONFIRMED') || (button.dataset.ownAccount === 'true' && !['confirm', 'enable'].includes(action.dataset.rowAction));
+            const name = action.dataset.rowAction;
+            action.disabled = !writesEnabled
+                || (name === 'confirm' && button.dataset.userStatus !== 'UNCONFIRMED')
+                || (name === 'verify_email' && !button.dataset.verificationEmail)
+                || (button.dataset.ownAccount === 'true' && !['confirm', 'enable', 'verify_email'].includes(name));
         });
         menu.showPopover();
         const rect = button.getBoundingClientRect();
@@ -81,12 +85,15 @@
         form.reset();
         form.elements.username.value = trigger.dataset.username;
         form.elements.user_subject.value = trigger.dataset.subject;
+        form.elements.verification_email.value = action === 'verify_email' ? trigger.dataset.verificationEmail : '';
         form.elements.action.value = action;
         form.elements.field.value = search.elements.field.value;
         form.elements.q.value = search.elements.q.value;
         document.getElementById('admin-row-dialog-title').textContent = button.textContent;
         document.getElementById('admin-row-dialog-user').textContent = trigger.dataset.username;
-        document.getElementById('admin-row-dialog-description').textContent = descriptions[action];
+        document.getElementById('admin-row-dialog-description').textContent = action === 'verify_email'
+            ? `Confirm that the user controls ${trigger.dataset.verificationEmail} before marking it as verified.`
+            : descriptions[action];
         dialog.querySelector('[data-delete-username]').textContent = trigger.dataset.username;
         const passwordFields = dialog.querySelector('[data-row-password-fields]');
         if (passwordFields) {

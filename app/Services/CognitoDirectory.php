@@ -200,6 +200,11 @@ class CognitoDirectory
     public function manage(string $username, string $action, array $input = []): void
     {
         $this->assertWritesEnabled();
+        if ($action === 'verify_email') {
+            $this->verifyEmail($username, $input);
+
+            return;
+        }
         $operation = match ($action) {
             'confirm' => 'adminConfirmSignUp', 'enable' => 'adminEnableUser', 'disable' => 'adminDisableUser',
             'sign_out' => 'adminUserGlobalSignOut', 'set_password' => 'adminSetUserPassword',
@@ -243,6 +248,39 @@ class CognitoDirectory
             'InvalidPasswordException' => 'The password does not meet the pool password policy.',
             'UserNotFoundException' => 'This user no longer exists.',
             'NotAuthorizedException' => 'This action is not available for the user’s current status.',
+        ]);
+    }
+
+    private function verifyEmail(string $username, array $input): void
+    {
+        $actorUsername = $input['actor_username'] ?? null;
+        $actor = is_string($actorUsername) && $actorUsername !== '' ? $this->get($actorUsername) : null;
+        if (! $actor || ! $this->isAdministrator($actor)) {
+            throw new RuntimeException('Administrator or Ops access is required to verify an email address.');
+        }
+
+        $target = $this->get($username);
+        if ($target === null) {
+            throw new RuntimeException('This user no longer exists.');
+        }
+        $attributes = $this->attributes($target);
+        $email = $attributes['email'] ?? '';
+        $subject = $attributes['sub'] ?? '';
+        if (($target['Username'] ?? null) !== $username || $subject === '' || ($input['user_subject'] ?? null) !== $subject
+            || ! filter_var($email, FILTER_VALIDATE_EMAIL) || ($input['verification_email'] ?? null) !== $email) {
+            throw new RuntimeException('The account or email address has changed. Refresh the user and confirm the current address.');
+        }
+        if (($attributes['email_verified'] ?? null) === 'true') {
+            return;
+        }
+
+        $this->call('adminUpdateUserAttributes', [
+            'UserPoolId' => config('services.cognito.user_pool_id'),
+            'Username' => ($target['UserStatus'] ?? null) === 'EXTERNAL_PROVIDER' ? $username : $subject,
+            'UserAttributes' => [['Name' => 'email_verified', 'Value' => 'true']],
+        ], [
+            'AliasExistsException' => 'This email address is already in use by another sign-in account.',
+            'UserNotFoundException' => 'This user no longer exists.',
         ]);
     }
 

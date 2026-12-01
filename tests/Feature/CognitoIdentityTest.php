@@ -5,6 +5,10 @@ namespace Tests\Feature;
 use App\Services\CognitoDirectory;
 use App\Services\CognitoIdentityService;
 use App\Services\LegacyMigrationService;
+use Aws\CognitoIdentityProvider\CognitoIdentityProviderClient;
+use Aws\Command;
+use Aws\Exception\AwsException;
+use Aws\Result;
 use Firebase\JWT\JWT;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
@@ -19,6 +23,9 @@ class CognitoIdentityTest extends TestCase
     {
         parent::setUp();
         config(['services.cognito.region' => 'eu-west-2', 'services.cognito.user_pool_id' => 'test-pool', 'services.cognito.client_id' => 'test-client', 'services.cognito.client_secret' => 'test-secret', 'services.cognito.domain' => 'auth.example.com']);
+        $client = $this->mock(CognitoIdentityProviderClient::class);
+        $client->shouldReceive('adminGetUser')->andThrow(new AwsException('Missing', new Command('AdminGetUser'), ['code' => 'UserNotFoundException']))->byDefault();
+        $client->shouldReceive('listUsers')->andReturn(new Result(['Users' => []]))->byDefault();
         $key = openssl_pkey_new(['private_key_bits' => 2048, 'private_key_type' => OPENSSL_KEYTYPE_RSA]);
         openssl_pkey_export($key, $this->privateKey);
         $details = openssl_pkey_get_details($key);
@@ -41,6 +48,9 @@ class CognitoIdentityTest extends TestCase
         ])->assertRedirect('/register')
             ->assertSessionHasErrors(['username' => 'This username is already taken. Please choose another username.'])
             ->assertSessionDoesntHaveErrors('email');
+
+        Http::assertSentCount(1);
+        Http::assertSent(fn ($request) => $request['Username'] === 'existing-user');
     }
 
     public function test_confirmation_explains_an_email_already_verified_on_another_account(): void
@@ -95,7 +105,7 @@ class CognitoIdentityTest extends TestCase
     public function test_forgot_password_checks_directory_before_wordpress_lookup_and_requests_reset_for_migrated_user(): void
     {
         config(['migration.password_recovery_enabled' => true]);
-        $this->mock(CognitoDirectory::class)->shouldReceive('hasIdentity')->once()->with('missing@example.com')->andReturn(false);
+        $this->mock(CognitoDirectory::class)->shouldReceive('resolveUsername')->once()->with('missing@example.com')->andReturn(null);
         $this->mock(LegacyMigrationService::class)->shouldReceive('recoverForPasswordReset')->once()
             ->with('missing@example.com')->andReturn('wordpress-user');
         Http::fake(['*' => Http::response([], 200)]);
@@ -110,6 +120,7 @@ class CognitoIdentityTest extends TestCase
 
     public function test_forgot_password_does_not_call_legacy_lookup_for_an_existing_cognito_user_or_other_errors(): void
     {
+        $this->mock(CognitoDirectory::class)->shouldReceive('resolveUsername')->with('person@example.com')->once()->andReturn('canonical-user');
         $this->mock(LegacyMigrationService::class)->shouldNotReceive('recoverForPasswordReset');
         Http::fake(['*' => Http::response(['message' => 'Cognito is unavailable.'], 500, ['x-amzn-errortype' => 'InternalErrorException'])]);
 

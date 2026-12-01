@@ -156,6 +156,7 @@ class LegacyMigrationTest extends TestCase
         ]);
         $directory = $this->mock(CognitoDirectory::class);
         $directory->shouldReceive('resolveUsername')->with('person@example.com')->andReturn(null);
+        $directory->shouldReceive('resolveUsername')->with('person@example.com', 'person@example.com')->andReturn(null);
         $directory->shouldReceive('provision')->twice()->with([
             'source' => 'cloud', 'id' => 'source-user-123', 'username' => 'person@example.com', 'email' => 'person@example.com',
             'given_name' => 'Example', 'family_name' => "O'Sullivan",
@@ -255,7 +256,7 @@ class LegacyMigrationTest extends TestCase
         Http::fake(['*' => Http::response($this->wordpressIdentity())]);
         $directory = $this->mock(CognitoDirectory::class);
         $directory->shouldReceive('resolveUsername')->with('legacy-user')->once()->andReturn(null);
-        $directory->shouldReceive('resolveUsername')->with('wp_123')->once()->andReturn('wp_123');
+        $directory->shouldReceive('resolveUsername')->with('wp_123', 'person@example.com')->once()->andReturn('wp_123');
         $directory->shouldNotReceive('provision');
         $this->assertSame('wp_123', (new LegacyMigrationService($directory))->resolve('legacy-user', 'password'));
     }
@@ -274,7 +275,7 @@ class LegacyMigrationTest extends TestCase
     {
         $this->enable();
         $directory = Mockery::mock(CognitoDirectory::class)->makePartial();
-        $directory->shouldReceive('hasIdentity')->with('legacy-user')->andReturn(true);
+        $directory->shouldReceive('hasIdentity')->with('person@example.com')->andReturn(true);
         $this->expectExceptionMessage('An account already exists');
         $directory->provision($this->identity()['user'], 'password');
     }
@@ -301,9 +302,9 @@ class LegacyMigrationTest extends TestCase
             ]]);
         });
         $directory = $this->mock(CognitoDirectory::class);
-        $directory->shouldReceive('resolveUsername')->with('wp_123')->once()->andReturn(null);
-        $directory->shouldReceive('resolveUsername')->with('wordpress-user')->once()->andReturn(null);
-        $directory->shouldReceive('resolveUsername')->with('person@example.com')->once()->andReturn(null);
+        $directory->shouldReceive('resolveUsername')->with('wp_123', 'person@example.com')->once()->andReturn(null);
+        $directory->shouldReceive('resolveUsername')->with('wordpress-user', 'person@example.com')->once()->andReturn(null);
+        $directory->shouldReceive('resolveUsername')->with('person@example.com', 'person@example.com')->once()->andReturn(null);
         $directory->shouldReceive('provisionForPasswordRecovery')->once()->with(Mockery::on(fn ($identity) => $identity === [
             'source' => 'wordpress', 'id' => '123', 'username' => 'wordpress-user', 'email' => 'person@example.com', 'given_name' => 'Example', 'family_name' => 'User', 'preferred_username' => 'wordpress-user',
         ]))->andReturn('wordpress-user');
@@ -350,7 +351,7 @@ class LegacyMigrationTest extends TestCase
         ]);
         Http::fake(['*' => Http::response($this->wordpressIdentity())]);
         $directory = $this->mock(CognitoDirectory::class);
-        $directory->shouldReceive('resolveUsername')->with('wp_123')->once()->andReturn('wp_123');
+        $directory->shouldReceive('resolveUsername')->with('wp_123', 'person@example.com')->once()->andReturn('wp_123');
         $directory->shouldNotReceive('provisionForPasswordRecovery');
 
         $this->assertSame('wp_123', (new LegacyMigrationService($directory))->recoverForPasswordReset('person@example.com'));

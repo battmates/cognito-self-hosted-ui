@@ -296,12 +296,12 @@ class AuthPortalController extends Controller
 
         if ($result['confirmed']) {
             return redirect()
-                ->route('portal.login', ['portal_request' => $request->session()->get('portal.authorization.request_id', 'direct'), 'email' => $validated['email']])
+                ->route('portal.login', ['portal_request' => $request->session()->get('portal.authorization.request_id', 'direct'), 'email' => $result['username']])
                 ->with('portal.notice', 'Account created successfully. Please sign in.');
         }
 
         return redirect()
-            ->route('portal.register.confirm', ['portal_request' => $request->session()->get('portal.authorization.request_id', 'direct'), 'email' => $validated['email'], 'username' => $validated['username']])
+            ->route('portal.register.confirm', ['portal_request' => $request->session()->get('portal.authorization.request_id', 'direct'), 'email' => $validated['email'], 'username' => $result['username']])
             ->with('portal.notice', 'Check your email for the confirmation code.');
     }
 
@@ -323,7 +323,7 @@ class AuthPortalController extends Controller
         }
 
         return redirect()
-            ->route('portal.login', ['portal_request' => $request->session()->get('portal.authorization.request_id', 'direct'), 'email' => $validated['email']])
+            ->route('portal.login', ['portal_request' => $request->session()->get('portal.authorization.request_id', 'direct'), 'email' => $validated['username']])
             ->with('portal.notice', 'Account confirmed. You can now sign in.');
     }
 
@@ -356,7 +356,7 @@ class AuthPortalController extends Controller
         ]);
 
         try {
-            $this->identity->startForgotPassword($validated['email']);
+            $username = $this->identity->startForgotPassword($validated['email']);
         } catch (RuntimeException $exception) {
             throw ValidationException::withMessages([
                 'email' => [$exception->getMessage()],
@@ -364,7 +364,7 @@ class AuthPortalController extends Controller
         }
 
         return redirect()
-            ->route('portal.password.reset', ['portal_request' => $request->session()->get('portal.authorization.request_id', 'direct'), 'email' => $validated['email']])
+            ->route('portal.password.reset', ['portal_request' => $request->session()->get('portal.authorization.request_id', 'direct'), 'email' => $username])
             ->with('portal.notice', 'A password reset code has been sent.');
     }
 

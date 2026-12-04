@@ -26,6 +26,7 @@ class CognitoIdentityTest extends TestCase
         $client = $this->mock(CognitoIdentityProviderClient::class);
         $client->shouldReceive('adminGetUser')->andThrow(new AwsException('Missing', new Command('AdminGetUser'), ['code' => 'UserNotFoundException']))->byDefault();
         $client->shouldReceive('listUsers')->andReturn(new Result(['Users' => []]))->byDefault();
+        $client->shouldReceive('describeUserPool')->andReturn(new Result)->byDefault();
         $key = openssl_pkey_new(['private_key_bits' => 2048, 'private_key_type' => OPENSSL_KEYTYPE_RSA]);
         openssl_pkey_export($key, $this->privateKey);
         $details = openssl_pkey_get_details($key);
@@ -105,7 +106,9 @@ class CognitoIdentityTest extends TestCase
     public function test_forgot_password_checks_directory_before_wordpress_lookup_and_requests_reset_for_migrated_user(): void
     {
         config(['migration.password_recovery_enabled' => true]);
-        $this->mock(CognitoDirectory::class)->shouldReceive('resolveUsername')->once()->with('missing@example.com')->andReturn(null);
+        $directory = $this->mock(CognitoDirectory::class);
+        $directory->shouldReceive('resolvePasswordResetUsername')->once()->with('missing@example.com')->andReturn(null);
+        $directory->shouldReceive('resolvePasswordResetUsername')->once()->with('wordpress-user')->andReturn('wordpress-user');
         $this->mock(LegacyMigrationService::class)->shouldReceive('recoverForPasswordReset')->once()
             ->with('missing@example.com')->andReturn('wordpress-user');
         Http::fake(['*' => Http::response([], 200)]);
@@ -120,12 +123,55 @@ class CognitoIdentityTest extends TestCase
 
     public function test_forgot_password_does_not_call_legacy_lookup_for_an_existing_cognito_user_or_other_errors(): void
     {
-        $this->mock(CognitoDirectory::class)->shouldReceive('resolveUsername')->with('person@example.com')->once()->andReturn('canonical-user');
+        $this->mock(CognitoDirectory::class)->shouldReceive('resolvePasswordResetUsername')->with('person@example.com')->once()->andReturn('canonical-user');
         $this->mock(LegacyMigrationService::class)->shouldNotReceive('recoverForPasswordReset');
         Http::fake(['*' => Http::response(['message' => 'Cognito is unavailable.'], 500, ['x-amzn-errortype' => 'InternalErrorException'])]);
 
-        $this->expectExceptionMessage('Sign-in service is unavailable');
+        $this->expectExceptionMessage('The account service returned an error while trying to send a password reset code.');
         app(CognitoIdentityService::class)->startForgotPassword('person@example.com');
+    }
+
+    public function test_social_only_accounts_cannot_request_or_confirm_a_password_reset(): void
+    {
+        config(['migration.password_recovery_enabled' => true]);
+        $this->mock(LegacyMigrationService::class)->shouldNotReceive('recoverForPasswordReset');
+        $client = app(CognitoIdentityProviderClient::class);
+        $client->shouldReceive('listUsers')->twice()->andReturn(new Result(['Users' => [
+            ['Username' => 'microsoft_123', 'UserStatus' => 'EXTERNAL_PROVIDER'],
+        ]]));
+        $message = 'This account uses social sign-in. Continue with Microsoft, or register with this email address to create a password account.';
+
+        $this->from('/forgot-password')->post('/forgot-password', ['email' => 'person@example.com'])
+            ->assertSessionHasErrors(['email' => $message]);
+        $this->post('/reset-password', [
+            'email' => 'person@example.com', 'code' => '123456', 'password' => 'NewPassword123!', 'password_confirmation' => 'NewPassword123!',
+        ])->assertStatus(422)->assertSee($message);
+        Http::assertNothingSent();
+    }
+
+    public function test_reset_uses_the_native_account_when_social_sign_in_shares_its_email(): void
+    {
+        app(CognitoIdentityProviderClient::class)->shouldReceive('listUsers')->once()->andReturn(new Result(['Users' => [
+            ['Username' => 'google_123', 'UserStatus' => 'EXTERNAL_PROVIDER'],
+            ['Username' => 'person', 'UserStatus' => 'CONFIRMED'],
+        ]]));
+        Http::fake(['*' => Http::response([])]);
+
+        $this->assertSame('person', app(CognitoIdentityService::class)->startForgotPassword('person@example.com'));
+        Http::assertSent(fn ($request) => $request['Username'] === 'person');
+    }
+
+    public function test_registration_rejects_whitespace_and_a_weak_password_before_contacting_cognito(): void
+    {
+        $this->from('/register')->post('/register', [
+            'username' => 'new user', 'email' => 'new@example.com',
+            'password' => 'weak', 'password_confirmation' => 'weak',
+            'first_name' => 'New', 'last_name' => 'User', 'accept_policies' => '1',
+        ])->assertSessionHasErrors([
+            'username' => 'Choose a username without spaces or other whitespace.',
+            'password' => 'Please choose a stronger password that meets all the requirements shown above.',
+        ]);
+        Http::assertNothingSent();
     }
 
     #[DataProvider('invalidClaims')]

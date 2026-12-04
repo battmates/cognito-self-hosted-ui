@@ -6,9 +6,11 @@ use App\Exceptions\CognitoException;
 use Firebase\JWT\JWK;
 use Firebase\JWT\JWT;
 use Firebase\JWT\Key;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Factory as HttpFactory;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Log;
 use RuntimeException;
 
 class CognitoIdentityService
@@ -285,11 +287,15 @@ class CognitoIdentityService
 
     public function startForgotPassword(string $identifier): string
     {
-        $username = app(CognitoDirectory::class)->resolveUsername($identifier);
+        $directory = app(CognitoDirectory::class);
+        $username = $directory->resolvePasswordResetUsername($identifier);
         if ($username === null && config('migration.password_recovery_enabled')) {
-            $username = app(LegacyMigrationService::class)->recoverForPasswordReset($identifier);
+            $recovered = app(LegacyMigrationService::class)->recoverForPasswordReset($identifier);
+            $username = $recovered === null ? null : $directory->resolvePasswordResetUsername($recovered);
         }
-        $username ??= $identifier;
+        if ($username === null) {
+            throw new RuntimeException('No account was found for that email or username.');
+        }
         $this->forgotPassword($username);
 
         return $username;
@@ -297,13 +303,16 @@ class CognitoIdentityService
 
     public function confirmForgotPassword(string $email, string $code, string $password): void
     {
-        $email = app(CognitoDirectory::class)->resolveUsername($email) ?? $email;
+        $username = app(CognitoDirectory::class)->resolvePasswordResetUsername($email);
+        if ($username === null) {
+            throw new RuntimeException('No account was found for that email or username.');
+        }
         $this->call('ConfirmForgotPassword', [
             'ClientId' => config('services.cognito.client_id'),
-            'Username' => $email,
+            'Username' => $username,
             'ConfirmationCode' => $code,
             'Password' => $password,
-            'SecretHash' => $this->secretHash($email),
+            'SecretHash' => $this->secretHash($username),
         ]);
     }
 
@@ -379,20 +388,43 @@ class CognitoIdentityService
 
     private function call(string $target, array $payload): array
     {
-        $response = $this->http
-            ->timeout(15)->connectTimeout(5)
-            ->acceptJson()
-            ->withHeaders([
-                'Content-Type' => 'application/x-amz-json-1.1',
-                'X-Amz-Target' => sprintf('AWSCognitoIdentityProviderService.%s', $target),
-            ])
-            ->post(sprintf('https://cognito-idp.%s.amazonaws.com/', config('services.cognito.region')), $payload);
+        $operation = ($payload['AuthFlow'] ?? null) === 'REFRESH_TOKEN_AUTH' ? 'RefreshToken' : $target;
+        $action = match ($operation) {
+            'SignUp' => 'create your account',
+            'ConfirmSignUp' => 'confirm your account',
+            'ResendConfirmationCode' => 'resend your confirmation code',
+            'ForgotPassword' => 'send a password reset code',
+            'ConfirmForgotPassword' => 'reset your password',
+            'RefreshToken' => 'refresh your sign-in',
+            'ChangePassword' => 'change your password',
+            'UpdateUserAttributes' => 'update your account details',
+            'GlobalSignOut' => 'sign you out',
+            default => 'sign you in',
+        };
+
+        try {
+            $response = $this->http
+                ->timeout(15)->connectTimeout(5)
+                ->acceptJson()
+                ->withHeaders([
+                    'Content-Type' => 'application/x-amz-json-1.1',
+                    'X-Amz-Target' => sprintf('AWSCognitoIdentityProviderService.%s', $target),
+                ])
+                ->post(sprintf('https://cognito-idp.%s.amazonaws.com/', config('services.cognito.region')), $payload);
+        } catch (ConnectionException) {
+            Log::warning('portal.cognito.connection_failed', ['operation' => $target]);
+
+            throw new CognitoException('ConnectionException', 'We couldn’t reach the account service to '.$action.'. Please try again shortly.');
+        }
 
         if ($response->failed()) {
             $errorType = (string) ($response->header('x-amzn-errortype') ?: $response->json('__type') ?: '');
-            $message = $response->json('message') ?: 'Cognito request failed.';
+            $detail = strtolower((string) $response->json('message'));
+            if ($response->serverError()) {
+                Log::warning('portal.cognito.request_failed', ['operation' => $target, 'status' => $response->status()]);
+            }
 
-            throw new CognitoException($errorType, $this->mapErrorMessage($errorType, 'Sign-in service is unavailable. Please try again.'));
+            throw new CognitoException($errorType, $this->mapErrorMessage($errorType, $operation, $detail, $action));
         }
 
         $json = $response->json();
@@ -409,19 +441,30 @@ class CognitoIdentityService
         ]);
     }
 
-    private function mapErrorMessage(string $errorType, string $fallback): string
+    private function mapErrorMessage(string $errorType, string $target, string $detail, string $action): string
     {
         return match (true) {
-            str_contains($errorType, 'NotAuthorizedException') => 'Incorrect email, username, or password.',
+            str_contains($errorType, 'NotAuthorizedException') && str_contains($detail, 'password attempts exceeded') => 'Too many password attempts. Wait 15 minutes before trying again.',
+            str_contains($errorType, 'NotAuthorizedException') && str_contains($detail, 'user is disabled') => 'This account is disabled. Please contact support.',
+            str_contains($errorType, 'PasswordResetRequiredException') => 'You need to reset your password before signing in. Select Forgot password to request a code.',
+            str_contains($errorType, 'NotAuthorizedException') && str_contains($detail, 'secret hash') => 'The account service couldn’t verify this portal’s connection. Please contact support.',
+            str_contains($errorType, 'NotAuthorizedException') && $target === 'RespondToAuthChallenge' => 'Your sign-in verification has expired or could not be accepted. Start signing in again.',
+            str_contains($errorType, 'NotAuthorizedException') && in_array($target, ['InitiateAuth', 'ChangePassword'], true) => 'Incorrect email, username, or password.',
             str_contains($errorType, 'UsernameExistsException') => 'This username is already taken. Please choose another username.',
             str_contains($errorType, 'AliasExistsException') => 'This email address is already in use. Please sign in to your existing account or reset your password.',
             str_contains($errorType, 'UserNotConfirmedException') => 'This account is not confirmed yet.',
             str_contains($errorType, 'CodeMismatchException') => 'The confirmation code is invalid.',
             str_contains($errorType, 'ExpiredCodeException') => 'The confirmation code has expired.',
-            str_contains($errorType, 'InvalidPasswordException') => 'The password does not meet the Cognito policy.',
-            str_contains($errorType, 'LimitExceededException') => 'Too many attempts. Try again later.',
+            str_contains($errorType, 'InvalidPasswordException') => in_array($target, ['SignUp', 'ConfirmForgotPassword'], true)
+                ? 'Please choose a stronger password that meets all the requirements shown above.'
+                : 'Please choose a stronger password that meets the single sign-on password requirements.',
+            str_contains($errorType, 'PasswordHistoryPolicyViolationException') => 'You’ve used that password before. Choose a different password.',
+            str_contains($errorType, 'TooManyRequestsException'), str_contains($errorType, 'TooManyFailedAttemptsException'), str_contains($errorType, 'LimitExceededException') => 'Too many attempts. Wait a few minutes before trying again.',
             str_contains($errorType, 'UserNotFoundException') => 'No account was found for that email or username.',
-            default => $fallback,
+            str_contains($errorType, 'InvalidParameterException') && $target === 'ForgotPassword' && str_contains($detail, 'verified') => 'This account doesn’t have a verified email address or phone number available for password recovery. Please contact support.',
+            str_contains($errorType, 'CodeDeliveryFailureException') => 'We couldn’t send your verification code. Please try again shortly or contact support.',
+            str_contains($errorType, 'InternalErrorException') => 'The account service returned an error while trying to '.$action.'. Please try again shortly.',
+            default => 'The account service couldn’t '.$action.'. If this keeps happening, please contact support.',
         };
     }
 

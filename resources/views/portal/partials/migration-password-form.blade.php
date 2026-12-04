@@ -1,6 +1,5 @@
 @php
     $requirements = $setup['requirements'] ?? ['minimum_length' => 8, 'uppercase' => true, 'lowercase' => true, 'numbers' => true, 'symbols' => true];
-    $requirementLabels = ['minimum_length' => 'At least '.$requirements['minimum_length'].' characters', 'uppercase' => 'An uppercase letter', 'lowercase' => 'A lowercase letter', 'numbers' => 'A number', 'symbols' => 'A symbol'];
 @endphp
 <div class="portal-dialog-panel password-setup-panel">
     <div class="login-progress-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="34" height="34" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></svg></div>
@@ -11,6 +10,7 @@
         @csrf
         <input type="hidden" name="challenge" value="{{ $setup['challenge_id'] ?? '' }}">
         <input type="hidden" name="login_progress" value="{{ $loginAttempt ?? '' }}">
+        @include('portal.partials.password-requirements', ['passwordRequirements' => $requirements])
         <div class="login-form-error rounded-xl border p-4 text-sm {{ $errors->any() ? '' : 'hidden' }}" role="alert" data-password-setup-error>
             <p data-password-setup-error-message>{{ $errors->first() }}</p>
             @include('portal.partials.help-support')
@@ -28,11 +28,6 @@
             </div>
         @endforeach
         <p class="portal-copy text-sm" data-password-match aria-live="polite"></p>
-        <ul class="password-requirements" data-password-requirements aria-label="New password requirements">
-            @foreach ($requirementLabels as $key => $label)
-                @if ($requirements[$key])<li data-requirement="{{ $key }}"><span aria-hidden="true">○</span><span>{{ $label }}</span></li>@endif
-            @endforeach
-        </ul>
         <p class="portal-copy password-setup-note">Use this new password whenever you sign in through Single Sign On. Your password on the original platform will stay the same.</p>
         <button type="submit" class="password-setup-submit">Create password and continue</button>
         @if ($standalone ?? false)

@@ -120,7 +120,7 @@
             aria-labelledby="register-tab"
             data-auth-panel="register"
         >
-            <form class="space-y-4" method="POST" action="{{ route('portal.register.store') }}">
+            <form class="space-y-4" method="POST" action="{{ route('portal.register.store') }}" data-password-validation data-requirements='@json($passwordRequirements)' data-hide-password-checklist>
                 @csrf
                 @include('portal.partials.context-fields', ['portalContext' => $portalContext])
                 <input type="hidden" name="auth_panel" value="register">
@@ -133,7 +133,8 @@
 
                 <div>
                     <label class="portal-label mb-2 block text-sm font-semibold uppercase tracking-[0.14em]" for="register-username">Username</label>
-                    <input class="portal-input w-full rounded-xl border px-4 py-3 text-base outline-none focus:border-[#3da7c7]" id="register-username" type="text" name="username" value="{{ $defaultUsername }}" placeholder="Username" autocomplete="username">
+                    <input class="portal-input w-full rounded-xl border px-4 py-3 text-base outline-none focus:border-[#3da7c7]" id="register-username" type="text" name="username" value="{{ $defaultUsername }}" placeholder="Username" autocomplete="username" required maxlength="64" pattern="{{ $usernamePattern }}" title="{{ $usernameFormatMessage }}" aria-describedby="register-username-format" data-register-username>
+                    <p class="mt-2 text-sm text-[#b56f2f]" id="register-username-format" aria-live="polite" hidden>{{ $usernameFormatMessage }}</p>
                     @if ($activeAuthPanel === 'register')
                         @error('username')<p class="mt-2 text-sm text-[#b56f2f]">{{ $message }}</p>@enderror
                     @endif
@@ -162,7 +163,8 @@
 
                 <div>
                     <label class="portal-label mb-2 block text-sm font-semibold uppercase tracking-[0.14em]" for="register-password">Password</label>
-                    <input class="portal-input w-full rounded-xl border px-4 py-3 text-base outline-none focus:border-[#3da7c7]" id="register-password" type="password" name="password" placeholder="Password" autocomplete="new-password">
+                    <input class="portal-input w-full rounded-xl border px-4 py-3 text-base outline-none focus:border-[#3da7c7]" id="register-password" type="password" name="password" placeholder="Password" autocomplete="new-password" required maxlength="256" minlength="{{ $passwordRequirements['minimum_length'] }}">
+                    @include('portal.partials.password-requirements', ['hideUntilInvalid' => true])
                     @if ($activeAuthPanel === 'register')
                         @error('password')<p class="mt-2 text-sm text-[#b56f2f]">{{ $message }}</p>@enderror
                     @endif
@@ -170,7 +172,8 @@
 
                 <div>
                     <label class="portal-label mb-2 block text-sm font-semibold uppercase tracking-[0.14em]" for="register-password-confirmation">Confirm password</label>
-                    <input class="portal-input w-full rounded-xl border px-4 py-3 text-base outline-none focus:border-[#3da7c7]" id="register-password-confirmation" type="password" name="password_confirmation" placeholder="Confirm password" autocomplete="new-password">
+                    <input class="portal-input w-full rounded-xl border px-4 py-3 text-base outline-none focus:border-[#3da7c7]" id="register-password-confirmation" type="password" name="password_confirmation" placeholder="Confirm password" autocomplete="new-password" required maxlength="256">
+                    <p class="portal-copy text-sm" data-password-match aria-live="polite"></p>
                 </div>
 
                 <div class="portal-note space-y-3 rounded-xl border px-4 py-4 text-sm">

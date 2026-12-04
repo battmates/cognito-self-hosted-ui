@@ -172,6 +172,66 @@ class CognitoDirectory
         return $user['Username'] ?? null;
     }
 
+    public static function federatedProvider(array $user): ?string
+    {
+        $attributes = array_column($user['UserAttributes'] ?? $user['Attributes'] ?? [], 'Value', 'Name');
+        $identities = json_decode($attributes['identities'] ?? '[]', true);
+        foreach (is_array($identities) ? $identities : [] as $identity) {
+            if (isset($identity['providerName'], $identity['userId'])
+                && strcasecmp($user['Username'], $identity['providerName'].'_'.$identity['userId']) === 0) {
+                return $identity['providerName'];
+            }
+        }
+
+        return ($user['UserStatus'] ?? '') === 'EXTERNAL_PROVIDER'
+            ? explode('_', $user['Username'], 2)[0]
+            : null;
+    }
+
+    public function resolvePasswordResetUsername(string $identifier): ?string
+    {
+        $matches = [];
+        if ($user = $this->get($identifier)) {
+            if (self::federatedProvider($user) === null) {
+                return $user['Username'];
+            }
+            $matches[$user['Username']] = $user;
+        }
+
+        $field = filter_var($identifier, FILTER_VALIDATE_EMAIL) ? 'email' : 'preferred_username';
+        $query = $field === 'email' ? strtolower($identifier) : $identifier;
+        if ($matches === [] || $field === 'email') {
+            $cursor = null;
+            do {
+                $page = $this->search($field, $query, $cursor, true);
+                foreach ($page['Users'] ?? [] as $user) {
+                    $matches[$user['Username']] ??= $user;
+                }
+                $cursor = $page['PaginationToken'] ?? null;
+            } while ($cursor);
+        }
+
+        $native = array_values(array_filter($matches, fn ($user) => self::federatedProvider($user) === null));
+        if (count($native) > 1) {
+            throw new RuntimeException('More than one password account matches this email or username. Enter your account’s exact username to reset its password.');
+        }
+        if ($native !== []) {
+            return $native[0]['Username'];
+        }
+        if ($matches === []) {
+            return null;
+        }
+
+        $labels = [];
+        foreach (config('services.cognito.social_providers', []) as $provider) {
+            $labels[strtolower($provider['identity_provider'])] = $provider['label'];
+        }
+        $providers = array_unique(array_filter(array_map(fn ($user) => $labels[strtolower(self::federatedProvider($user))] ?? null, $matches)));
+        $method = $providers === [] ? 'your existing social sign-in provider' : implode(' or ', $providers);
+
+        throw new RuntimeException('This account uses social sign-in. Continue with '.$method.', or register with this email address to create a password account.');
+    }
+
     /** Only account creation may allocate a new name; existing-account flows use resolveUsername. */
     public function createWithUniqueUsername(string $base, callable $create): string
     {

@@ -137,17 +137,7 @@ class ProfileSynchronization
 
     private function isFederated(array $user): bool
     {
-        if (($user['UserStatus'] ?? '') === 'EXTERNAL_PROVIDER') {
-            return true;
-        }
-        $identities = json_decode($this->attributes($user)['identities'] ?? '[]', true);
-        foreach (is_array($identities) ? $identities : [] as $identity) {
-            if (isset($identity['providerName'], $identity['userId']) && strcasecmp($user['Username'], $identity['providerName'].'_'.$identity['userId']) === 0) {
-                return true;
-            }
-        }
-
-        return false;
+        return CognitoDirectory::federatedProvider($user) !== null;
     }
 
     private function logFailure(string $operation, AwsException $exception, int $completed, int $total): void

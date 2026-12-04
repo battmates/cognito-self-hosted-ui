@@ -30,6 +30,6 @@ return Application::configure(basePath: dirname(__DIR__))
             return response()->view('portal.error', ['message' => $exception->getMessage()], $exception->status)->header('Cache-Control', 'no-store');
         });
         $exceptions->render(function (ConnectionException $exception, Request $request) {
-            return response()->view('portal.error', ['message' => 'The sign-in service is temporarily unavailable. Please try again.'], 503)->header('Cache-Control', 'no-store');
+            return response()->view('portal.error', ['message' => 'The portal couldn’t reach the account service. Please try again shortly.'], 503)->header('Cache-Control', 'no-store');
         });
     })->create();

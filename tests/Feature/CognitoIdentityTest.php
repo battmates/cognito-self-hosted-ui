@@ -174,6 +174,42 @@ class CognitoIdentityTest extends TestCase
         Http::assertNothingSent();
     }
 
+    #[DataProvider('invalidRegistrationUsernames')]
+    public function test_registration_routes_local_username_errors_to_the_username_field(string $username, string $message): void
+    {
+        $this->from('/register')->post('/register', [
+            'username' => $username, 'email' => 'new@example.com',
+            'password' => 'Password123!', 'password_confirmation' => 'Password123!',
+            'first_name' => 'New', 'last_name' => 'User', 'accept_policies' => '1',
+        ])->assertSessionHasErrors(['username' => $message])
+            ->assertSessionDoesntHaveErrors('email');
+        Http::assertNothingSent();
+    }
+
+    public static function invalidRegistrationUsernames(): array
+    {
+        return [
+            'email' => ['new@example.com', 'Choose a username and enter your email address in the Email field.'],
+            'empty' => ['', 'Enter a username.'],
+            'too long' => [str_repeat('a', 65), 'Choose a username with 64 characters or fewer.'],
+        ];
+    }
+
+    public function test_username_rejected_by_cognito_is_reported_on_the_username_field(): void
+    {
+        Http::fake(['*' => Http::response([
+            '__type' => 'InvalidParameterException',
+            'message' => 'Username cannot be of phone number format, since user pool is configured for phone number alias.',
+        ], 400)]);
+
+        $this->from('/register')->post('/register', [
+            'username' => '+441234567890', 'email' => 'new@example.com',
+            'password' => 'Password123!', 'password_confirmation' => 'Password123!',
+            'first_name' => 'New', 'last_name' => 'User', 'accept_policies' => '1',
+        ])->assertSessionHasErrors(['username' => 'Choose a username that isn’t a phone number.'])
+            ->assertSessionDoesntHaveErrors('email');
+    }
+
     #[DataProvider('invalidClaims')]
     public function test_wrong_token_claims_are_rejected(array $claims): void
     {

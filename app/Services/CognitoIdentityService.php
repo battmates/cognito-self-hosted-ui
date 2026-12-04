@@ -15,6 +15,8 @@ use RuntimeException;
 
 class CognitoIdentityService
 {
+    public const EMAIL_AS_USERNAME_MESSAGE = 'Choose a username and enter your email address in the Email field.';
+
     public function __construct(
         private readonly HttpFactory $http,
     ) {}
@@ -420,6 +422,15 @@ class CognitoIdentityService
         if ($response->failed()) {
             $errorType = (string) ($response->header('x-amzn-errortype') ?: $response->json('__type') ?: '');
             $detail = strtolower((string) $response->json('message'));
+            if ($target === 'SignUp' && str_contains($errorType, 'InvalidParameterException') && preg_match('/\buser\s?name\b/', $detail)) {
+                $message = match (true) {
+                    str_contains($detail, 'email format') => self::EMAIL_AS_USERNAME_MESSAGE,
+                    str_contains($detail, 'phone number format') => 'Choose a username that isn’t a phone number.',
+                    default => 'This username can’t be used. Please choose another username.',
+                };
+
+                throw new CognitoException($errorType, $message, 'username');
+            }
             if ($response->serverError()) {
                 Log::warning('portal.cognito.request_failed', ['operation' => $target, 'status' => $response->status()]);
             }

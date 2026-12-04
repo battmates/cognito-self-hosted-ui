@@ -132,12 +132,16 @@
                 </div>
 
                 <div>
+                    @php($usernameError = $activeAuthPanel === 'register' ? $errors->first('username') : '')
                     <label class="portal-label mb-2 block text-sm font-semibold uppercase tracking-[0.14em]" for="register-username">Username</label>
-                    <input class="portal-input w-full rounded-xl border px-4 py-3 text-base outline-none focus:border-[#3da7c7]" id="register-username" type="text" name="username" value="{{ $defaultUsername }}" placeholder="Username" autocomplete="username" required maxlength="64" pattern="{{ $usernamePattern }}" title="{{ $usernameFormatMessage }}" aria-describedby="register-username-format" data-register-username>
-                    <p class="mt-2 text-sm text-[#b56f2f]" id="register-username-format" aria-live="polite" hidden>{{ $usernameFormatMessage }}</p>
-                    @if ($activeAuthPanel === 'register')
-                        @error('username')<p class="mt-2 text-sm text-[#b56f2f]">{{ $message }}</p>@enderror
-                    @endif
+                    <input class="portal-input w-full rounded-xl border px-4 py-3 text-base outline-none focus:border-[#3da7c7]" id="register-username" type="text" name="username" value="{{ $defaultUsername }}" placeholder="Username" autocomplete="username" required pattern="{{ $usernamePattern }}" title="Use up to {{ $usernameMaxLength }} characters without spaces. Enter your email address in the Email field." aria-describedby="register-username-error" aria-invalid="{{ $usernameError !== '' ? 'true' : 'false' }}" data-register-username
+                        data-email-pattern="{{ $usernameEmailPattern }}"
+                        data-max-length="{{ $usernameMaxLength }}"
+                        data-email-message="{{ $usernameEmailMessage }}"
+                        data-required-message="{{ $usernameRequiredMessage }}"
+                        data-length-message="{{ $usernameLengthMessage }}"
+                        data-format-message="{{ $usernameFormatMessage }}">
+                    <p class="mt-2 text-sm text-[#b56f2f]" id="register-username-error" aria-live="polite" @if($usernameError === '') hidden @endif>{{ $usernameError }}</p>
                 </div>
 
                 <div class="grid gap-4 sm:grid-cols-2">

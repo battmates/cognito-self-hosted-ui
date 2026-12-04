@@ -33,15 +33,30 @@ for (const form of document.querySelectorAll('[data-password-validation]')) {
 
 const username = document.querySelector('[data-register-username]');
 if (username) {
-    const formatMessage = document.getElementById('register-username-format');
+    const error = document.getElementById('register-username-error');
+    const { emailPattern, maxLength, emailMessage, requiredMessage, lengthMessage, formatMessage } = username.dataset;
+    const emailLike = new RegExp(`^${emailPattern}$`, 'u');
     const checkUsername = () => {
-        const mismatch = username.validity.patternMismatch;
-        formatMessage.hidden = !mismatch;
-        username.setCustomValidity(mismatch ? formatMessage.textContent : '');
-        username.setAttribute('aria-invalid', String(mismatch));
+        const value = username.value;
+        let message = '';
+        if (value === '') {
+            message = requiredMessage;
+        } else if (Array.from(value).length > Number(maxLength)) {
+            message = lengthMessage;
+        } else if (emailLike.test(value)) {
+            message = emailMessage;
+        } else if (username.validity.patternMismatch) {
+            message = formatMessage;
+        }
+        error.textContent = message;
+        error.hidden = message === '';
+        username.setCustomValidity(message);
+        username.setAttribute('aria-invalid', String(message !== ''));
     };
     username.addEventListener('input', checkUsername);
-    checkUsername();
+    username.addEventListener('change', checkUsername);
+    username.addEventListener('invalid', checkUsername);
+    if (username.value && error.hidden) checkUsername();
 }
 
 for (const toggle of document.querySelectorAll('[data-password-toggle]')) {

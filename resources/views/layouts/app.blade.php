@@ -87,7 +87,19 @@
                     {!! $footerLogo !!}
                 </div>
 
-                <p class="portal-copy max-w-3xl" style="font-size: 0.6em; line-height: 1.6;">RSL Group is a trading name of RSL Group Holdings Ltd, registered in England and Wales, company number 16056184. Registered office: Harlequin House, 7 High Street, Teddington, London, England, TW11 8EE.</p>
+                <div class="portal-copy portal-footer-copy">
+                    <p>RSL Group is a trading name of RSL Group Holdings Ltd, registered in England and Wales, company number 16056184. Registered office: Harlequin House, 7 High Street, Teddington, London, England, TW11 8EE.</p>
+                    @if (config('sso.privacy_policy_url') || config('sso.terms_url'))
+                        <nav aria-label="Legal" class="mt-2 flex flex-wrap justify-center gap-x-3 gap-y-1">
+                            @if (config('sso.privacy_policy_url'))
+                                <a class="underline underline-offset-2" href="{{ config('sso.privacy_policy_url') }}" target="_blank" rel="noopener noreferrer">Privacy Policy</a>
+                            @endif
+                            @if (config('sso.terms_url'))
+                                <a class="underline underline-offset-2" href="{{ config('sso.terms_url') }}" target="_blank" rel="noopener noreferrer">Terms and Conditions</a>
+                            @endif
+                        </nav>
+                    @endif
+                </div>
             </footer>
         </div>
         <script>

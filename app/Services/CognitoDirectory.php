@@ -431,14 +431,17 @@ class CognitoDirectory
 
     public function migrationPasswordPolicy(): array
     {
-        try {
-            $key = 'portal.migration.password-policy.'.hash('sha256', config('services.cognito.region').':'.config('services.cognito.user_pool_id'));
-            $policy = Cache::remember($key, 300, fn () => $this->client->describeUserPool([
-                'UserPoolId' => config('services.cognito.user_pool_id'),
-            ])['UserPool']['Policies']['PasswordPolicy'] ?? []);
-        } catch (AwsException $exception) {
-            Log::error('portal.migration.password_policy.unavailable', ['aws_error' => $exception->getAwsErrorCode()]);
-            $policy = [];
+        $poolId = (string) config('services.cognito.user_pool_id');
+        $policy = [];
+        if ($poolId !== '') {
+            try {
+                $key = 'portal.migration.password-policy.'.hash('sha256', config('services.cognito.region').':'.$poolId);
+                $policy = Cache::remember($key, 300, fn () => $this->client->describeUserPool([
+                    'UserPoolId' => $poolId,
+                ])['UserPool']['Policies']['PasswordPolicy'] ?? []);
+            } catch (AwsException $exception) {
+                Log::error('portal.migration.password_policy.unavailable', ['aws_error' => $exception->getAwsErrorCode()]);
+            }
         }
 
         return [

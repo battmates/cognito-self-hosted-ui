@@ -18,12 +18,22 @@ class CognitoMigrationUsernameTest extends TestCase
 {
     public function test_password_setup_uses_the_configured_pool_requirements(): void
     {
+        config(['services.cognito.user_pool_id' => 'test-pool']);
         $client = $this->mock(CognitoIdentityProviderClient::class);
-        $client->shouldReceive('describeUserPool')->once()->andReturn(new Result(['UserPool' => ['Policies' => ['PasswordPolicy' => [
+        $client->shouldReceive('describeUserPool')->once()->with(['UserPoolId' => 'test-pool'])->andReturn(new Result(['UserPool' => ['Policies' => ['PasswordPolicy' => [
             'MinimumLength' => 12, 'RequireUppercase' => true, 'RequireLowercase' => true, 'RequireNumbers' => true, 'RequireSymbols' => true,
         ]]]]));
 
         $this->assertSame(['minimum_length' => 12, 'uppercase' => true, 'lowercase' => true, 'numbers' => true, 'symbols' => true], (new CognitoDirectory($client))->migrationPasswordPolicy());
+    }
+
+    public function test_password_setup_uses_defaults_without_a_configured_pool(): void
+    {
+        config(['services.cognito.user_pool_id' => '']);
+        $client = $this->mock(CognitoIdentityProviderClient::class);
+        $client->shouldNotReceive('describeUserPool');
+
+        $this->assertSame(['minimum_length' => 8, 'uppercase' => true, 'lowercase' => true, 'numbers' => true, 'symbols' => true], (new CognitoDirectory($client))->migrationPasswordPolicy());
     }
 
     private function identity(array $overrides = []): array

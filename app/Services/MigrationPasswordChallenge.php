@@ -53,7 +53,7 @@ class MigrationPasswordChallenge
                 }
             }
             Validator::make(['password' => $password], ['password' => $rules], [
-                'password.regex' => 'Your new password must meet all the requirements shown below.',
+                'password.regex' => 'Your new password must meet all the requirements shown above.',
             ])->validate();
 
             // Consume proof before any account writes. Only a definite pre-creation

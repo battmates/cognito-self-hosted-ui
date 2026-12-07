@@ -206,7 +206,8 @@ class AuthorizationBroker
             return null;
         }
         $scheme = parse_url($url, PHP_URL_SCHEME);
-        if ($scheme !== 'https' && ! ($scheme === 'http' && in_array(parse_url($url, PHP_URL_HOST), ['localhost', '127.0.0.1'], true) && app()->environment(['local', 'testing']))) {
+        $allowLocalHttp = app()->environment(['local', 'testing', 'staging']);
+        if ($scheme !== 'https' && ! ($scheme === 'http' && in_array(parse_url($url, PHP_URL_HOST), ['localhost', '127.0.0.1'], true) && $allowLocalHttp)) {
             return null;
         }
         foreach (config('sso.consumers', []) as $key => $consumer) {

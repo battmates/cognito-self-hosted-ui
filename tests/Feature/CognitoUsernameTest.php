@@ -27,6 +27,9 @@ class CognitoUsernameTest extends TestCase
     {
         $directory = Mockery::mock(CognitoDirectory::class);
         $directory->shouldNotReceive('createWithUniqueUsername');
+        $directory->shouldReceive('migrationPasswordPolicy')->andReturn([
+            'minimum_length' => 8, 'uppercase' => true, 'lowercase' => true, 'numbers' => true, 'symbols' => true,
+        ]);
         $this->instance(CognitoDirectory::class, $directory);
         Http::fake(['*' => Http::response(['UserConfirmed' => $confirmed])]);
 
@@ -49,7 +52,8 @@ class CognitoUsernameTest extends TestCase
     {
         config(['services.cognito.client_id' => 'client', 'services.cognito.client_secret' => 'secret']);
         $directory = $this->mock(CognitoDirectory::class);
-        $directory->shouldReceive('resolveUsername')->once()->with('legacy-alias')->andReturn('person_2');
+        $method = in_array($operation, ['forgot', 'reset'], true) ? 'resolvePasswordResetUsername' : 'resolveUsername';
+        $directory->shouldReceive($method)->once()->with('legacy-alias')->andReturn('person_2');
         $directory->shouldNotReceive('createWithUniqueUsername');
         Http::fake(['*' => Http::response(['ChallengeName' => 'SMS_MFA', 'Session' => 'challenge'])]);
         $identity = app(CognitoIdentityService::class);
@@ -76,8 +80,8 @@ class CognitoUsernameTest extends TestCase
     {
         config(['migration.password_recovery_enabled' => true]);
         $directory = $this->mock(CognitoDirectory::class);
-        $directory->shouldReceive('resolveUsername')->with('legacy-alias')->once()->andReturn(null);
-        $directory->shouldReceive('resolveUsername')->with('person_2')->once()->andReturn('person_2');
+        $directory->shouldReceive('resolvePasswordResetUsername')->with('legacy-alias')->once()->andReturn(null);
+        $directory->shouldReceive('resolvePasswordResetUsername')->with('person_2')->twice()->andReturn('person_2');
         $directory->shouldReceive('migrationPasswordPolicy')->andReturn(['minimum_length' => 8, 'uppercase' => false, 'lowercase' => false, 'numbers' => false, 'symbols' => false]);
         $this->mock(LegacyMigrationService::class)->shouldReceive('recoverForPasswordReset')->once()->with('legacy-alias')->andReturn('person_2');
         Http::fake(['*' => Http::response([])]);

@@ -1,7 +1,7 @@
 import './bootstrap';
 import './login-progress';
 
-for (const form of document.querySelectorAll('[data-reset-password]')) {
+for (const form of document.querySelectorAll('[data-password-validation]')) {
     const rules = JSON.parse(form.dataset.requirements);
     const password = form.elements.password;
     const confirmation = form.elements.password_confirmation;
@@ -15,15 +15,48 @@ for (const form of document.querySelectorAll('[data-reset-password]')) {
             item.firstElementChild.textContent = passed ? '✓' : '○';
         });
         const strong = Object.keys(met).every((key) => !rules[key] || met[key]);
-        password.setCustomValidity(strong ? '' : 'Please choose a stronger password that meets all the requirements shown below.');
+        password.setCustomValidity(value && !strong ? 'Please choose a stronger password that meets all the requirements shown above.' : '');
+        if (form.hasAttribute('data-hide-password-checklist')) {
+            form.querySelector('[data-password-checklist]').hidden = value === '' || strong;
+        }
         const matches = confirmation.value !== '' && value === confirmation.value;
         confirmation.setCustomValidity(confirmation.value && !matches ? 'The passwords do not match.' : '');
         form.querySelector('[data-password-match]').textContent = confirmation.value
             ? (matches ? 'Passwords match.' : 'The passwords do not match yet.') : '';
     };
     password.addEventListener('input', checkPassword);
+    password.addEventListener('change', checkPassword);
     confirmation.addEventListener('input', checkPassword);
+    confirmation.addEventListener('change', checkPassword);
     checkPassword();
+}
+
+const username = document.querySelector('[data-register-username]');
+if (username) {
+    const error = document.getElementById('register-username-error');
+    const { emailPattern, maxLength, emailMessage, requiredMessage, lengthMessage, formatMessage } = username.dataset;
+    const emailLike = new RegExp(`^${emailPattern}$`, 'u');
+    const checkUsername = () => {
+        const value = username.value;
+        let message = '';
+        if (value === '') {
+            message = requiredMessage;
+        } else if (Array.from(value).length > Number(maxLength)) {
+            message = lengthMessage;
+        } else if (emailLike.test(value)) {
+            message = emailMessage;
+        } else if (username.validity.patternMismatch) {
+            message = formatMessage;
+        }
+        error.textContent = message;
+        error.hidden = message === '';
+        username.setCustomValidity(message);
+        username.setAttribute('aria-invalid', String(message !== ''));
+    };
+    username.addEventListener('input', checkUsername);
+    username.addEventListener('change', checkUsername);
+    username.addEventListener('invalid', checkUsername);
+    if (username.value && error.hidden) checkUsername();
 }
 
 for (const toggle of document.querySelectorAll('[data-password-toggle]')) {

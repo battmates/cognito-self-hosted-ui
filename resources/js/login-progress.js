@@ -188,7 +188,8 @@ if (form && dialog && typeof dialog.showModal === 'function') {
             const detail = Object.values(data.errors ?? {}).flat()[0];
             const fallback = response.status === 419 ? 'Your sign-in page has expired. Reload the page and try again.'
                 : response.status === 429 ? 'There have been too many attempts. Please wait a minute before trying again.'
-                    : 'Sign-in could not be completed. Please try again later.';
+                    : response.status >= 500 ? 'The portal couldn’t process your sign-in request. Please try again shortly.'
+                        : 'The portal couldn’t accept your sign-in request. Reload the page and try again.';
             if (setupSubmission && response.status === 422 && !data.restart_required && !data.errors?.challenge) {
                 showPasswordSetup(pendingSetup, detail ?? fallback);
             } else {

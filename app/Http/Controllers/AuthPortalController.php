@@ -24,6 +24,14 @@ use RuntimeException;
 
 class AuthPortalController extends Controller
 {
+    private const USERNAME_CHARACTERS = '[\p{L}\p{M}\p{S}\p{N}\p{P}]';
+    private const USERNAME_EMAIL_PATTERN = '[^@\s]+@[^@\s]+';
+    private const USERNAME_MAX_LENGTH = 64;
+    private const USERNAME_REQUIRED_MESSAGE = 'Enter a username.';
+    private const USERNAME_LENGTH_MESSAGE = 'Choose a username with 64 characters or fewer.';
+    private const USERNAME_FORMAT_MESSAGE = 'Choose a username without spaces or other whitespace.';
+    private const PASSWORD_REQUIREMENTS_MESSAGE = 'Please choose a stronger password that meets all the requirements shown above.';
+
     public function __construct(
         private readonly CognitoIdentityService $identity,
         private readonly AuthorizationBroker $broker,
@@ -276,19 +284,32 @@ class AuthPortalController extends Controller
     {
         $this->capturePortalContext($request);
         $validated = $request->validate([
-            'username' => ['required', 'string', 'max:64'],
+            'username' => [
+                'bail', 'required', 'string', 'max:'.self::USERNAME_MAX_LENGTH,
+                'not_regex:/\A'.self::USERNAME_EMAIL_PATTERN.'\z/u',
+                'regex:/\A'.self::USERNAME_CHARACTERS.'+\z/u',
+            ],
             'email' => ['required', 'email'],
-            'password' => ['required', 'string', 'confirmed', 'max:256'],
+            'password' => $this->passwordRules(),
             'first_name' => ['required', 'string', 'max:256'],
             'last_name' => ['required', 'string', 'max:256'],
             'accept_policies' => ['accepted'],
+        ], $this->passwordMessages() + [
+            'username.required' => self::USERNAME_REQUIRED_MESSAGE,
+            'username.max' => self::USERNAME_LENGTH_MESSAGE,
+            'username.not_regex' => CognitoIdentityService::EMAIL_AS_USERNAME_MESSAGE,
+            'username.regex' => self::USERNAME_FORMAT_MESSAGE,
         ]);
 
         try {
             $result = $this->identity->register($validated);
         } catch (RuntimeException $exception) {
-            $field = $exception instanceof CognitoException && str_contains($exception->awsType, 'UsernameExistsException')
-                ? 'username' : 'email';
+            $field = $exception instanceof CognitoException ? ($exception->field ?? match (true) {
+                str_contains($exception->awsType, 'UsernameExistsException') => 'username',
+                str_contains($exception->awsType, 'InvalidPasswordException'),
+                str_contains($exception->awsType, 'PasswordHistoryPolicyViolationException') => 'password',
+                default => 'email',
+            }) : 'email';
             throw ValidationException::withMessages([
                 $field => [$exception->getMessage()],
             ]);
@@ -372,29 +393,20 @@ class AuthPortalController extends Controller
     {
         $this->capturePortalContext($request);
         try {
-            $requirements = app(CognitoDirectory::class)->migrationPasswordPolicy();
-            $passwordRules = ['required', 'string', 'confirmed', 'max:256', 'min:'.$requirements['minimum_length']];
-            foreach (['uppercase' => '/[A-Z]/', 'lowercase' => '/[a-z]/', 'numbers' => '/[0-9]/', 'symbols' => '/[^a-zA-Z0-9\s]/u'] as $requirement => $pattern) {
-                if ($requirements[$requirement]) {
-                    $passwordRules[] = 'regex:'.$pattern;
-                }
-            }
             $validated = $request->validate([
                 'email' => ['required', 'string', 'max:128'],
                 'code' => ['required', 'string'],
-                'password' => $passwordRules,
-            ], [
-                'password.min' => 'Please choose a stronger password that meets all the requirements shown below.',
-                'password.regex' => 'Please choose a stronger password that meets all the requirements shown below.',
-            ]);
+                'password' => $this->passwordRules(),
+            ], $this->passwordMessages());
             $this->identity->confirmForgotPassword($validated['email'], $validated['code'], $validated['password']);
         } catch (ValidationException $exception) {
             $errors = $exception->errors();
         } catch (RuntimeException $exception) {
-            $passwordRejected = $exception instanceof CognitoException && str_contains($exception->awsType, 'InvalidPasswordException');
-            $errors = [$passwordRejected ? 'password' : 'code' => [$passwordRejected
-                ? 'Please choose a stronger password that meets all the requirements shown below.'
-                : $exception->getMessage()]];
+            $passwordRejected = $exception instanceof CognitoException && (
+                str_contains($exception->awsType, 'InvalidPasswordException') ||
+                str_contains($exception->awsType, 'PasswordHistoryPolicyViolationException')
+            );
+            $errors = [$passwordRejected ? 'password' : 'code' => [$exception->getMessage()]];
         }
 
         if (isset($errors)) {
@@ -408,6 +420,27 @@ class AuthPortalController extends Controller
         return redirect()
             ->route('portal.login', ['portal_request' => $request->session()->get('portal.authorization.request_id', 'direct'), 'email' => $validated['email']])
             ->with('portal.notice', 'Password updated successfully. Please sign in.');
+    }
+
+    private function passwordRules(): array
+    {
+        $requirements = app(CognitoDirectory::class)->migrationPasswordPolicy();
+        $rules = ['required', 'string', 'confirmed', 'max:256', 'min:'.$requirements['minimum_length']];
+        foreach (['uppercase' => '/[A-Z]/', 'lowercase' => '/[a-z]/', 'numbers' => '/[0-9]/', 'symbols' => '/[^a-zA-Z0-9\s]/u'] as $requirement => $pattern) {
+            if ($requirements[$requirement]) {
+                $rules[] = 'regex:'.$pattern;
+            }
+        }
+
+        return $rules;
+    }
+
+    private function passwordMessages(): array
+    {
+        return [
+            'password.min' => self::PASSWORD_REQUIREMENTS_MESSAGE,
+            'password.regex' => self::PASSWORD_REQUIREMENTS_MESSAGE,
+        ];
     }
 
     public function logout(Request $request): RedirectResponse
@@ -569,7 +602,15 @@ class AuthPortalController extends Controller
             'authStatus' => $authStatus,
             'socialProviders' => $this->identity->socialProviders(),
             'applications' => $applications,
-            'resetRequirements' => $page === 'reset-password' ? app(CognitoDirectory::class)->migrationPasswordPolicy() : null,
+            'passwordRequirements' => in_array($page, ['login', 'register', 'reset-password'], true)
+                ? app(CognitoDirectory::class)->migrationPasswordPolicy() : null,
+            'usernamePattern' => '(?!'.self::USERNAME_EMAIL_PATTERN.'$)'.self::USERNAME_CHARACTERS.'{1,'.self::USERNAME_MAX_LENGTH.'}',
+            'usernameEmailPattern' => self::USERNAME_EMAIL_PATTERN,
+            'usernameMaxLength' => self::USERNAME_MAX_LENGTH,
+            'usernameRequiredMessage' => self::USERNAME_REQUIRED_MESSAGE,
+            'usernameLengthMessage' => self::USERNAME_LENGTH_MESSAGE,
+            'usernameFormatMessage' => self::USERNAME_FORMAT_MESSAGE,
+            'usernameEmailMessage' => CognitoIdentityService::EMAIL_AS_USERNAME_MESSAGE,
         ]);
     }
 

@@ -202,6 +202,44 @@ class CognitoMigrationUsernameTest extends TestCase
         ]);
     }
 
+    #[DataProvider('migrationParameterErrors')]
+    public function test_only_a_temporary_password_parameter_error_before_creation_requests_a_new_password(string $operation, string $message, string $expectedException): void
+    {
+        $client = $this->mock(CognitoIdentityProviderClient::class);
+        $directory = $this->directory($client);
+        $directory->shouldReceive('hasIdentity')->once()->with('person@example.com')->andReturn(false);
+        $directory->shouldReceive('hasIdentity')->once()->with('aaron.osullivan')->andReturn(false);
+        $exception = new AwsException('Sensitive request context', new Command($operation), [
+            'code' => 'InvalidParameterException', 'message' => $message,
+        ]);
+        if ($operation === 'AdminCreateUser') {
+            $client->shouldReceive('adminCreateUser')->once()->andThrow($exception);
+            $client->shouldNotReceive('adminSetUserPassword');
+        } else {
+            $client->shouldReceive('adminCreateUser')->once()->andReturn(new Result);
+            $client->shouldReceive('adminSetUserPassword')->once()->andThrow($exception);
+        }
+
+        try {
+            $directory->provision($this->identity(), 'LegacyPassword123! ');
+            $this->fail('The failed request must stop provisioning.');
+        } catch (RuntimeException $error) {
+            $this->assertSame($expectedException, $error::class);
+            $this->assertNull($error->getPrevious());
+        }
+    }
+
+    public static function migrationParameterErrors(): array
+    {
+        $passwordError = "1 validation error detected: Value at 'temporaryPassword' failed to satisfy constraint: Member must satisfy regular expression pattern: ^[\S]+.*[\S]+$";
+
+        return [
+            'CloudTrail password validation' => ['AdminCreateUser', $passwordError, MigrationPasswordRequiredException::class],
+            'unrelated create validation' => ['AdminCreateUser', "Value at 'userAttributes.1.value' failed to satisfy constraint", RuntimeException::class],
+            'password failure after account creation' => ['AdminSetUserPassword', "Value at 'password' failed to satisfy constraint", RuntimeException::class],
+        ];
+    }
+
     public function test_migration_permission_failure_explains_the_configuration_problem(): void
     {
         $client = $this->mock(CognitoIdentityProviderClient::class);

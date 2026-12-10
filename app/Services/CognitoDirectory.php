@@ -513,11 +513,14 @@ class CognitoDirectory
         if ($operation === 'AdminSetUserPassword') {
             return new RuntimeException($fallback);
         }
-        if ($exception->getAwsErrorCode() === 'InvalidPasswordException') {
+        $code = $exception->getAwsErrorCode();
+        $invalidTemporaryPassword = $code === 'InvalidParameterException'
+            && preg_match('/\bvalue at [\'"]temporaryPassword[\'"]/i', (string) $exception->getAwsErrorMessage()) === 1;
+        if ($code === 'InvalidPasswordException' || $invalidTemporaryPassword) {
             return new MigrationPasswordRequiredException;
         }
 
-        return new RuntimeException(match ($exception->getAwsErrorCode()) {
+        return new RuntimeException(match ($code) {
             'AccessDeniedException', 'NotAuthorizedException' => 'The portal’s AWS credentials do not allow account migration. Please contact support.',
             default => $fallback,
         });

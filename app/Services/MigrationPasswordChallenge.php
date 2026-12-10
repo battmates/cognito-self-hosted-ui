@@ -46,13 +46,14 @@ class MigrationPasswordChallenge
         }
         try {
             $pending = $this->pending($sessionId, $id);
-            $rules = ['required', 'string', 'max:256', 'min:'.$pending['requirements']['minimum_length']];
+            $rules = ['required', 'string', 'max:256', 'min:'.$pending['requirements']['minimum_length'], 'not_regex:/\A\s|\s\z/u'];
             foreach (['uppercase' => '/[A-Z]/', 'lowercase' => '/[a-z]/', 'numbers' => '/[0-9]/', 'symbols' => '/[^a-zA-Z0-9\s]/u'] as $requirement => $pattern) {
                 if ($pending['requirements'][$requirement]) {
                     $rules[] = 'regex:'.$pattern;
                 }
             }
             Validator::make(['password' => $password], ['password' => $rules], [
+                'password.not_regex' => 'Your new password must have no whitespace at the start or end.',
                 'password.regex' => 'Your new password must meet all the requirements shown above.',
             ])->validate();
 
@@ -99,7 +100,7 @@ class MigrationPasswordChallenge
 
     private function presentation(string $id, array $pending): array
     {
-        return ['password_required' => true, 'challenge_id' => $id, 'requirements' => $pending['requirements'],
+        return ['password_required' => true, 'challenge_id' => $id, 'requirements' => $pending['requirements'] + ['no_edge_whitespace' => true],
             'provider_name' => $pending['identity']['source'] === 'cloud' ? 'Cloud' : 'MusicTeacher', 'expires_at' => $pending['expires_at']];
     }
 

@@ -138,6 +138,26 @@ class MigrationPasswordChallengeTest extends TestCase
         $flow->show('session-one', $setup['challenge_id']);
     }
 
+    public function test_migration_password_rejects_edge_whitespace_before_provisioning(): void
+    {
+        $directory = $this->directory();
+        $directory->shouldReceive('provision')->once()->with($this->identity(), 'New Password123!')->andReturn('canonical-user');
+        $flow = app(MigrationPasswordChallenge::class);
+        $setup = $flow->start('session-one', $this->identity(), [], null);
+        $this->assertTrue($setup['requirements']['no_edge_whitespace']);
+
+        foreach ([' NewPassword123!', 'NewPassword123! '] as $password) {
+            try {
+                $flow->complete('session-one', $setup['challenge_id'], $password);
+                $this->fail('Leading or trailing whitespace must be rejected.');
+            } catch (ValidationException $exception) {
+                $this->assertSame(['Your new password must have no whitespace at the start or end.'], $exception->errors()['password']);
+            }
+        }
+
+        $this->assertSame('canonical-user', $flow->complete('session-one', $setup['challenge_id'], 'New Password123!')['username']);
+    }
+
     public function test_proof_is_one_use_and_a_provisioning_failure_cannot_retry_creation(): void
     {
         $directory = $this->directory();

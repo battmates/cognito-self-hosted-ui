@@ -419,7 +419,9 @@ class AuthPortalController extends Controller
 
         return redirect()
             ->route('portal.login', ['portal_request' => $request->session()->get('portal.authorization.request_id', 'direct'), 'email' => $validated['email']])
-            ->with('portal.notice', 'Password updated successfully. Please sign in.');
+            ->with('portal.notice', $request->attributes->get('portal.recovery_expired')
+                ? 'Password updated successfully. Your original sign-in request expired. Please return to the application and sign in again.'
+                : 'Password updated successfully. Please sign in.');
     }
 
     private function passwordRules(): array
@@ -574,7 +576,10 @@ class AuthPortalController extends Controller
 
     private function capturePortalContext(Request $request): array
     {
-        $authorization = $this->broker->capture($request);
+        $authorization = $this->broker->capture($request, passwordRecovery: $request->routeIs(
+            'portal.password.forgot', 'portal.password.forgot.store',
+            'portal.password.reset', 'portal.password.reset.store',
+        ));
         $consumer = $authorization['consumer'] ?? null;
 
         return [

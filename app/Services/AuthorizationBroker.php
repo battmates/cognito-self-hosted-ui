@@ -9,7 +9,7 @@ use Illuminate\Support\Facades\DB;
 
 class AuthorizationBroker
 {
-    public function capture(Request $request): ?array
+    public function capture(Request $request, bool $passwordRecovery = false): ?array
     {
         if ($request->attributes->has('portal.captured')) {
             return $request->attributes->get('portal.captured');
@@ -31,6 +31,12 @@ class AuthorizationBroker
             $context = $request->session()->get('portal.authorization');
             if ($context && ($context['expires_at'] ?? 0) <= time()) {
                 $request->session()->forget('portal.authorization');
+                if ($passwordRecovery) {
+                    // Recovery verifies its own code. Never resume an expired application redirect.
+                    $request->attributes->set('portal.recovery_expired', true);
+
+                    return null;
+                }
                 throw new OAuthException('invalid_request', 'Your sign-in request expired. Please return to the application and try again.');
             }
             if ($context) {

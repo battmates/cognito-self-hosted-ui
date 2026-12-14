@@ -88,4 +88,49 @@ class ResetPasswordTest extends TestCase
         Http::assertSent(fn ($request) => $request->header('X-Amz-Target')[0] === 'AWSCognitoIdentityProviderService.ConfirmForgotPassword'
             && $request['Password'] === 'NewPassword123!' && $request['ConfirmationCode'] === '123456');
     }
+
+    private function journey(int $seconds): string
+    {
+        $id = str_repeat('a', 32);
+        $context = ['request_id' => $id, 'consumer' => 'cloud', 'expires_at' => time() + $seconds];
+        $this->withSession(['portal.journeys' => [$id => $context], 'portal.authorization' => $context]);
+
+        return $id;
+    }
+
+    public function test_expired_application_request_allows_reset_without_resuming_redirect(): void
+    {
+        Http::fake(['*' => Http::response([])]);
+        $id = $this->journey(-1);
+        $this->post('/reset-password', $this->input(['portal_request' => $id]))
+            ->assertRedirect(route('portal.login', ['portal_request' => 'direct', 'email' => 'person@example.com']))
+            ->assertSessionMissing('portal.authorization')
+            ->assertSessionHas('portal.notice', fn ($notice) => str_contains($notice, 'return to the application'));
+        Http::assertSent(fn ($request) => str_ends_with($request->header('X-Amz-Target')[0], '.ConfirmForgotPassword'));
+    }
+
+    public function test_expired_request_still_requires_a_valid_reset_code(): void
+    {
+        Http::fake(['*' => Http::response(['__type' => 'CodeMismatchException'], 400)]);
+        $this->post('/reset-password', $this->input(['portal_request' => $this->journey(-1)]))
+            ->assertStatus(422)->assertViewHas('errors', fn ($errors) => $errors->has('code'))
+            ->assertViewHas('portalContext', fn ($context) => $context['portal_request'] === 'direct');
+    }
+
+    public function test_valid_request_is_preserved_after_reset(): void
+    {
+        Http::fake(['*' => Http::response([])]);
+        $id = $this->journey(300);
+        $this->post('/reset-password', $this->input(['portal_request' => $id]))
+            ->assertRedirect(route('portal.login', ['portal_request' => $id, 'email' => 'person@example.com']));
+    }
+
+    public function test_expired_request_only_falls_back_to_direct_for_recovery_pages(): void
+    {
+        $id = $this->journey(-1);
+        foreach (['forgot-password', 'reset-password'] as $page) {
+            $this->get('/'.$page.'?portal_request='.$id)->assertOk()->assertSessionMissing('portal.authorization');
+        }
+        $this->get('/login?portal_request='.$id)->assertStatus(400);
+    }
 }

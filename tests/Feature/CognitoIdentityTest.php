@@ -266,7 +266,7 @@ class CognitoIdentityTest extends TestCase
         $this->get('/login/google?portal_request=direct')->assertRedirect();
         $social = session('portal.social_auth');
         Http::fake(['*' => Http::response(['id_token' => $this->token(['nonce' => $social['nonce']]), 'access_token' => 'access', 'refresh_token' => 'refresh', 'expires_in' => 3600])]);
-        $this->get('/callback?'.http_build_query(['state' => $social['state'], 'code' => 'social-code']))->assertRedirect(route('portal.home'))->assertSessionHas('auth.status.authenticated', true)->assertSessionMissing('portal.social_auth');
+        $this->get('/callback?'.http_build_query(['state' => $social['state'], 'code' => 'social-code']))->assertRedirect(route('portal.home'))->assertSessionHas('auth.status.authenticated', true)->assertSessionHas('auth.tokens.provider', $social['provider'])->assertSessionMissing('portal.social_auth');
         $this->get('/callback?'.http_build_query(['state' => $social['state'], 'code' => 'social-code']))->assertRedirect()->assertSessionHas('portal.error');
         Http::assertSentCount(1);
     }
@@ -278,5 +278,136 @@ class CognitoIdentityTest extends TestCase
         $this->get('/challenge?portal_request=direct')->assertOk()->assertSee('Choose your password');
         $this->post('/challenge', ['portal_request' => 'direct', 'password' => 'NewPassword123!', 'password_confirmation' => 'NewPassword123!', 'given_name' => 'Example', 'family_name' => 'User'])->assertRedirect(route('portal.home'))->assertSessionHas('auth.status.authenticated', true);
         Http::assertSent(fn ($request) => ($request['ChallengeResponses']['NEW_PASSWORD'] ?? null) === 'NewPassword123!' && $request['ChallengeResponses']['userAttributes.given_name'] === 'Example');
+    }
+
+    private function authenticatorSession(): array
+    {
+        $this->withCookie(config('session.cookie'), session()->getId());
+
+        return ['auth' => ['status' => ['authenticated' => true, 'user' => [
+            'username' => 'canonical-user', 'subject' => 'subject-1', 'email' => 'test@example.com',
+        ]], 'tokens' => ['access_token' => 'session-token', 'expires_at' => time() + 3600]]];
+    }
+
+    private function reauthenticated(): array
+    {
+        return ['AuthenticationResult' => ['IdToken' => $this->token(), 'AccessToken' => 'fresh', 'ExpiresIn' => 3600]];
+    }
+
+    public function test_authenticator_setup_requires_verification_before_enabling(): void
+    {
+        $key = 'JBSWY3DPEHPK3PXP';
+        Http::fakeSequence()->push(['Username' => 'canonical-user'])->push($this->reauthenticated())
+            ->push(['SecretCode' => $key])->push(['Status' => 'ERROR'])->push(['Status' => 'SUCCESS'])->push([]);
+        $this->withSession($this->authenticatorSession())->post('/profile/authenticator', ['action' => 'enable', 'current_password' => 'password'])
+            ->assertRedirect('/profile/authenticator')->assertSessionHas('authenticator.key', fn ($value) => $value !== $key);
+        $this->get('/profile/authenticator')->assertOk()->assertSee('otpauth://totp/')->assertSee($key)->assertHeader('Cache-Control', 'no-store, private');
+        $input = ['action' => 'verify', 'step' => session('authenticator.id'), 'code' => '012345'];
+        $this->post('/profile/authenticator', $input)->assertSessionHasErrors('mfa');
+        Http::assertSentCount(4);
+        $this->post('/profile/authenticator', $input)->assertSessionMissing('authenticator')->assertSessionHas('portal.notice');
+        Http::assertSent(fn ($r) => ($r['SoftwareTokenMfaSettings'] ?? null) === ['Enabled' => true, 'PreferredMfa' => true] && $r['AccessToken'] === 'session-token');
+        $this->post('/profile/authenticator', $input)->assertSessionHasErrors('mfa');
+        Http::assertSentCount(6);
+    }
+
+    public function test_authenticator_disabled_only_after_current_factor(): void
+    {
+        Http::fakeSequence()->push(['Username' => 'canonical-user', 'UserMFASettingList' => ['SOFTWARE_TOKEN_MFA']])
+            ->push(['ChallengeName' => 'SOFTWARE_TOKEN_MFA', 'Session' => 'reauth-session'])
+            ->push($this->reauthenticated())->push([]);
+        $this->withSession($this->authenticatorSession())->post('/profile/authenticator', ['action' => 'disable', 'current_password' => 'password'])
+            ->assertSessionHas('authenticator.challenge');
+        $this->get('/profile/authenticator')->assertSee('current authenticator app');
+        Http::assertSentCount(2);
+        $this->post('/profile/authenticator', ['step' => session('authenticator.id'), 'action' => 'challenge', 'code' => '012345'])
+            ->assertSessionHas('portal.notice')->assertSessionMissing('authenticator');
+        Http::assertSent(fn ($r) => ($r['SoftwareTokenMfaSettings'] ?? null) === ['Enabled' => false, 'PreferredMfa' => false]);
+    }
+
+    public function test_authenticator_replacement_can_be_cancelled_before_verifying(): void
+    {
+        Http::fakeSequence()->push(['Username' => 'canonical-user', 'UserMFASettingList' => ['SOFTWARE_TOKEN_MFA']])
+            ->push(['ChallengeName' => 'SOFTWARE_TOKEN_MFA', 'Session' => 'reauth-session'])
+            ->push($this->reauthenticated())->push(['SecretCode' => 'JBSWY3DPEHPK3PXP']);
+        $this->withSession($this->authenticatorSession())->post('/profile/authenticator', ['action' => 'replace', 'current_password' => 'password']);
+        $this->post('/profile/authenticator', ['step' => session('authenticator.id'), 'action' => 'challenge', 'code' => '012345'])
+            ->assertSessionHas('authenticator.key')->assertSessionMissing('authenticator.challenge');
+        $this->post('/profile/authenticator', ['action' => 'cancel'])->assertSessionMissing('authenticator');
+        Http::assertSentCount(4);
+    }
+
+    public function test_authenticator_rejects_guest_and_missing_setup(): void
+    {
+        $this->get('/profile/authenticator')->assertForbidden();
+        $session = $this->authenticatorSession();
+        $this->withSession($session)->post('/profile/authenticator', ['action' => 'verify', 'code' => '123456'])->assertSessionHasErrors('mfa');
+        Http::assertNothingSent();
+    }
+
+    public function test_authenticator_rejects_social_session(): void
+    {
+        $session = $this->authenticatorSession();
+        $session['auth']['tokens']['social'] = true;
+        $session['auth']['tokens']['provider'] = 'Microsoft';
+        $this->withSession($session)->get('/profile')->assertOk()->assertSee('Your name')
+            ->assertSeeInOrder(['Save name', '<strong>Microsoft</strong>', 'your Microsoft account.', '<fieldset disabled', 'Change password', 'Two-step verification', '</fieldset>'], false);
+        $this->put('/profile/password')->assertForbidden();
+        $this->get('/profile/authenticator')->assertForbidden();
+        $this->post('/profile/authenticator', ['action' => 'enable'])->assertForbidden();
+        Http::assertNothingSent();
+    }
+
+    public function test_profile_identifies_google_in_an_older_social_session(): void
+    {
+        $session = $this->authenticatorSession();
+        $session['auth']['tokens']['social'] = true;
+        $session['auth']['status']['user']['username'] = 'google_12345';
+        $this->withSession($session)->get('/profile')->assertOk()
+            ->assertSee('<strong>Google</strong>', false)->assertSee('your Google account.');
+    }
+
+    private function mfaSelection(): array
+    {
+        return ['ChallengeName' => 'SELECT_MFA_TYPE', 'Session' => 'choice-session',
+            'ChallengeParameters' => ['MFAS_CAN_CHOOSE' => '["EMAIL_OTP","SOFTWARE_TOKEN_MFA"]']];
+    }
+
+    public function test_existing_multi_method_account_uses_authenticator_only(): void
+    {
+        Http::fakeSequence()->push($this->mfaSelection())->push(['ChallengeName' => 'SOFTWARE_TOKEN_MFA', 'Session' => 'app-session'])
+            ->push($this->reauthenticated());
+        $this->post('/login', ['email' => 'canonical-user', 'password' => 'password'])->assertSessionHas('portal.challenge');
+        $this->get('/challenge')->assertSee('authenticator app')->assertDontSee('Send a code by email');
+        $this->post('/challenge', ['code' => 'EMAIL_OTP'])->assertSessionHasErrors('code');
+        Http::assertSentCount(1);
+        $this->post('/challenge', ['code' => 'SOFTWARE_TOKEN_MFA'])->assertSessionMissing('auth.status')->assertSessionHas('portal.challenge.name', 'SOFTWARE_TOKEN_MFA');
+        $this->post('/challenge', ['code' => '123456'])->assertSessionHas('auth.status.authenticated', true);
+    }
+
+    public function test_profile_offers_self_service_app_only(): void
+    {
+        Http::fakeSequence()->push(['Username' => 'canonical-user']);
+        $this->withSession($this->authenticatorSession())->get('/profile')->assertDontSee('<fieldset disabled', false)->assertDontSee('signed in with an external provider')->assertSee('Set up or manage authenticator app</button>', false)->assertDontSee('Text message (SMS)');
+        $this->get('/profile/authenticator')->assertOk()->assertSee('Set up authenticator app')
+            ->assertDontSee('Coming soon')->assertDontSee('Email only')->assertDontSee('Save preferences');
+        $this->post('/profile/authenticator', ['action' => 'preferences', 'mode' => 'email'])->assertSessionHasErrors('mfa');
+        Http::assertSentCount(1);
+    }
+
+    public function test_existing_email_factor_replaced_after_app_verification(): void
+    {
+        Http::fakeSequence()->push(['Username' => 'canonical-user', 'UserMFASettingList' => ['EMAIL_OTP']])
+            ->push(['ChallengeName' => 'EMAIL_OTP', 'Session' => 'email-session'])->push($this->reauthenticated())
+            ->push(['SecretCode' => 'JBSWY3DPEHPK3PXP'])->push(['Status' => 'SUCCESS'])->push([]);
+        $url = '/profile/authenticator';
+        $this->withSession($this->authenticatorSession())->post($url, ['action' => 'enable', 'current_password' => 'password']);
+        $this->post($url, ['action' => 'challenge', 'code' => '123456', 'step' => session('authenticator.id')])
+            ->assertSessionHas('authenticator.key');
+        Http::assertSentCount(4);
+        $this->post($url, ['action' => 'verify', 'code' => '654321', 'step' => session('authenticator.id')])
+            ->assertSessionHas('portal.notice');
+        Http::assertSent(fn ($r) => ($r['SoftwareTokenMfaSettings']['PreferredMfa'] ?? false)
+            && $r['EmailMfaSettings'] === ['Enabled' => false, 'PreferredMfa' => false]);
     }
 }

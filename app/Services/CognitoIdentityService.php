@@ -52,7 +52,11 @@ class CognitoIdentityService
     public function respondToChallenge(array $challenge, array $input, array $context): array
     {
         $name = $challenge['name'];
+        if ($name === 'SELECT_MFA_TYPE' && ! in_array($input['code'] ?? null, $challenge['choices'] ?? [], true)) {
+            throw new RuntimeException('Choose an available verification method.');
+        }
         $field = match ($name) {
+            'SELECT_MFA_TYPE' => 'ANSWER',
             'SMS_MFA' => 'SMS_MFA_CODE',
             'SOFTWARE_TOKEN_MFA' => 'SOFTWARE_TOKEN_MFA_CODE',
             'EMAIL_OTP' => 'EMAIL_OTP_CODE',
@@ -79,14 +83,23 @@ class CognitoIdentityService
     private function authenticationResult(array $payload, array $context, string $username): array
     {
         if (! empty($payload['ChallengeName'])) {
-            if (! in_array($payload['ChallengeName'], ['SMS_MFA', 'SOFTWARE_TOKEN_MFA', 'EMAIL_OTP', 'NEW_PASSWORD_REQUIRED'], true)) {
+            if (! in_array($payload['ChallengeName'], ['SMS_MFA', 'SOFTWARE_TOKEN_MFA', 'EMAIL_OTP', 'SELECT_MFA_TYPE', 'NEW_PASSWORD_REQUIRED'], true)) {
                 throw new RuntimeException('This account needs an authentication step that is not yet supported. Please contact support.');
+            }
+            $choices = [];
+            if ($payload['ChallengeName'] === 'SELECT_MFA_TYPE') {
+                $offered = json_decode($payload['ChallengeParameters']['MFAS_CAN_CHOOSE'] ?? '[]', true);
+                $choices = array_values(array_intersect(['SOFTWARE_TOKEN_MFA'], is_array($offered) ? $offered : []));
+                if (! $choices) {
+                    throw new RuntimeException('No supported verification method is available. Please contact support.');
+                }
             }
             $required = json_decode($payload['ChallengeParameters']['requiredAttributes'] ?? '[]', true) ?: [];
 
             return ['challenge' => [
                 'name' => $payload['ChallengeName'], 'session' => $payload['Session'],
                 'username' => $payload['ChallengeParameters']['USER_ID_FOR_SRP'] ?? $payload['ChallengeParameters']['USERNAME'] ?? $username,
+                'choices' => $choices,
                 'required_attributes' => array_map(fn ($value) => str_replace('userAttributes.', '', $value), $required),
                 'expires_at' => time() + 180,
             ]];
@@ -125,6 +138,10 @@ class CognitoIdentityService
             ]),
         ]);
         $result = $this->authenticationResult($payload, [], $tokens['refresh_username']);
+        if (! empty($tokens['social'])) {
+            $result['tokens']['social'] = true;
+            $result['tokens']['provider'] = $tokens['provider'] ?? null;
+        }
         $result['tokens']['refresh_token'] = $result['tokens']['refresh_token'] ?? $tokens['refresh_token'];
 
         return $result;
@@ -240,7 +257,11 @@ class CognitoIdentityService
             throw new RuntimeException('The social sign-in response could not be verified.');
         }
 
-        return $this->sessionResult($tokens, $context, $claims);
+        $result = $this->sessionResult($tokens, $context, $claims);
+        $result['tokens']['social'] = true;
+        $result['tokens']['provider'] = $social['provider'] ?? null;
+
+        return $result;
     }
 
     public function register(array $input): array
@@ -388,6 +409,50 @@ class CognitoIdentityService
         ];
     }
 
+    public function authenticatorStatus(string $token): array
+    {
+        $user = $this->call('GetUser', ['AccessToken' => $token]);
+        if (empty($user['Username']) || CognitoDirectory::federatedProvider($user) !== null) {
+            throw new RuntimeException('Sign in with your RSL password to manage an authenticator.');
+        }
+
+        return [
+            'username' => $user['Username'],
+            'enabled' => in_array('SOFTWARE_TOKEN_MFA', $user['UserMFASettingList'] ?? [], true),
+            'email' => in_array('EMAIL_OTP', $user['UserMFASettingList'] ?? [], true),
+        ];
+    }
+
+    public function associateAuthenticator(string $token): string
+    {
+        $key = $this->call('AssociateSoftwareToken', ['AccessToken' => $token])['SecretCode'] ?? '';
+        if (! preg_match('/^[A-Z2-7]{16,}$/Di', $key)) {
+            throw new RuntimeException('Unable to create a setup key. Please try again.');
+        }
+
+        return strtoupper($key);
+    }
+
+    public function verifyAuthenticator(string $token, string $code): void
+    {
+        $result = $this->call('VerifySoftwareToken', ['AccessToken' => $token, 'UserCode' => $code]);
+        if (($result['Status'] ?? null) !== 'SUCCESS') {
+            throw new RuntimeException('Enter the latest six-digit code from your new authenticator app.');
+        }
+    }
+
+    public function setAuthenticator(string $token, bool $enabled, bool $replaceEmail = false): void
+    {
+        $settings = [
+            'AccessToken' => $token,
+            'SoftwareTokenMfaSettings' => ['Enabled' => $enabled, 'PreferredMfa' => $enabled],
+        ];
+        if ($enabled && $replaceEmail) {
+            $settings['EmailMfaSettings'] = ['Enabled' => false, 'PreferredMfa' => false];
+        }
+        $this->call('SetUserMFAPreference', $settings);
+    }
+
     private function call(string $target, array $payload): array
     {
         $operation = ($payload['AuthFlow'] ?? null) === 'REFRESH_TOKEN_AUTH' ? 'RefreshToken' : $target;
@@ -400,6 +465,7 @@ class CognitoIdentityService
             'RefreshToken' => 'refresh your sign-in',
             'ChangePassword' => 'change your password',
             'UpdateUserAttributes' => 'update your account details',
+            'GetUser', 'SetUserMFAPreference', 'VerifySoftwareToken', 'AssociateSoftwareToken' => 'manage your authenticator app',
             'GlobalSignOut' => 'sign you out',
             default => 'sign you in',
         };
@@ -464,6 +530,7 @@ class CognitoIdentityService
             str_contains($errorType, 'UsernameExistsException') => 'This username is already taken. Please choose another username.',
             str_contains($errorType, 'AliasExistsException') => 'This email address is already in use. Please sign in to your existing account or reset your password.',
             str_contains($errorType, 'UserNotConfirmedException') => 'This account is not confirmed yet.',
+            $target === 'VerifySoftwareToken' && (str_contains($errorType, 'CodeMismatchException') || str_contains($errorType, 'EnableSoftwareTokenMFAException')) => 'Check the time on your device and enter the latest code from your new authenticator app.',
             str_contains($errorType, 'CodeMismatchException') => 'The confirmation code is invalid.',
             str_contains($errorType, 'ExpiredCodeException') => 'The confirmation code has expired.',
             str_contains($errorType, 'InvalidPasswordException') => in_array($target, ['SignUp', 'ConfirmForgotPassword'], true)

@@ -1,6 +1,7 @@
 <div id="admin-row-menu" popover="auto" class="portal-card fixed m-0 w-60 max-h-[80vh] overflow-y-auto rounded-xl border p-2" aria-label="User actions">
     <p id="admin-row-menu-user" class="break-all px-3 py-2 text-sm font-semibold"></p>
     <a data-view-profile class="portal-row-menu-item" href="{{ route('portal.admin.users') }}">View profile</a>
+    <a data-reset-link class="portal-row-menu-item" hidden>Reset authenticator app</a>
     @foreach(['confirm' => 'Confirm account', 'verify_email' => 'Mark email as verified', ...($canManagePasswords ? ['set_password' => 'Set password'] : []), 'enable' => 'Enable account', 'disable' => 'Disable account', 'sign_out' => 'Sign out all sessions', 'delete' => 'Delete user'] as $action => $label)
         <button type="button" data-row-action="{{ $action }}" @disabled(!$writesEnabled) class="portal-row-menu-item {{ $action === 'delete' ? 'portal-row-menu-item--danger' : '' }}">{{ $label }}</button>
     @endforeach
@@ -64,6 +65,10 @@
         const url = new URL(search.action);
         url.search = new URLSearchParams({field: search.elements.field.value, q: search.elements.q.value, username: button.dataset.username});
         menu.querySelector('[data-view-profile]').href = url;
+        const resetLink = menu.querySelector('[data-reset-link]');
+        resetLink.style.display = button.dataset.authenticator === 'yes' ? 'block' : 'none';
+        resetLink.hidden = button.dataset.authenticator !== 'yes';
+        resetLink.href = url.href + '#authenticator';
         menu.querySelectorAll('[data-row-action]').forEach(action => {
             const name = action.dataset.rowAction;
             action.disabled = !writesEnabled

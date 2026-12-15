@@ -461,7 +461,20 @@ class AuthPortalController extends Controller
             return redirect()->route('portal.login');
         }
 
-        return view('portal.profile', ['authStatus' => $request->session()->get('auth.status')]);
+        $session = $request->session();
+        $provider = $session->get('auth.tokens.provider');
+        if ($session->get('auth.tokens.social') && ! $provider) {
+            // Older sessions only recorded the federated Cognito username.
+            $username = strtolower((string) $session->get('auth.status.user.username'));
+            foreach ($this->identity->socialProviders() as $candidate) {
+                if (str_starts_with($username, strtolower($candidate['identity_provider']).'_')) {
+                    $provider = $candidate['label'];
+                    break;
+                }
+            }
+        }
+
+        return view('portal.profile', ['authStatus' => $session->get('auth.status'), 'provider' => $provider]);
     }
 
     public function updateProfile(Request $request, ProfileSynchronization $profiles): RedirectResponse
@@ -490,6 +503,7 @@ class AuthPortalController extends Controller
     public function updatePassword(Request $request, ProfileSynchronization $profiles): RedirectResponse
     {
         $this->ensureAuthenticated($request);
+        abort_if((bool) $request->session()->get('auth.tokens.social'), 403);
         $input = $request->validate([
             'current_password' => ['required', 'string', 'max:256'],
             'password' => ['required', 'string', 'confirmed', 'max:256'],

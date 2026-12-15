@@ -40,6 +40,38 @@
         </dl>
     </section>
 
+    @php $operator = request()->attributes->get('portal.actor', []); @endphp
+    <section id="authenticator" class="portal-card w-full rounded-xl border p-6 lg:p-8 space-y-5">
+        <h2 class="portal-heading text-2xl">Authenticator app</h2>
+        @if($provider = \App\Services\CognitoDirectory::federatedProvider($selected))
+            <p class="portal-copy">Security settings are managed by {{ $provider }}.</p>
+        @elseif(!\App\Http\Controllers\AdminAuthenticatorController::enabled($selected))
+            <p class="portal-copy">No active authenticator app.</p>
+        @elseif(\App\Http\Controllers\AdminAuthenticatorController::eligible($operator, $selected))
+            <details @if($errors->has('reset')) open @endif>
+                <summary class="cursor-pointer font-semibold text-[#3da7c7]">Reset authenticator app</summary>
+                <form method="POST" action="{{ route('portal.admin.users.authenticator-reset') }}" class="mt-4 space-y-5 max-w-xl">
+                    @csrf
+                    <input type="hidden" name="username" value="{{ $selected['Username'] }}">
+                    <input type="hidden" name="subject" value="{{ $attributes['sub'] }}">
+                    <p class="portal-copy">This removes the authenticator for <strong>{{ $selected['Username'] }}</strong>. They may sign in with just their password until they set up a new authenticator in their profile.</p>
+                    <label class="flex gap-2"><input type="checkbox" name="verified_identity" required value="1">I have verified the customer’s identity.</label>
+                    <label class="block">Your own RSL password
+                        <input class="portal-input w-full mt-2 rounded-xl border px-4 py-3" type="password" name="current_password" autocomplete="current-password" required>
+                    </label>
+                    @if(\App\Http\Controllers\AdminAuthenticatorController::enabled($operator))
+                        <label class="block">Your own authenticator code
+                            <input class="portal-input w-full mt-2 rounded-xl border px-4 py-3" name="operator_code" inputmode="numeric" pattern="[0-9]{6}" autocomplete="one-time-code" required>
+                        </label>
+                    @endif
+                    <button class="rounded-xl px-6 py-3 font-semibold text-white bg-[#b53c3c]">Confirm authenticator reset</button>
+                </form>
+            </details>
+        @else
+            <p class="portal-copy">Enabled. Reset requires an authorised staff account and a verified customer email.</p>
+        @endif
+    </section>
+
     <section class="portal-card w-full rounded-xl border p-6 lg:p-8" aria-labelledby="manage-account-title">
         <form method="POST" action="{{ route('portal.admin.users.attributes') }}" class="mb-8 grid gap-4 md:grid-cols-2">@csrf<input type="hidden" name="username" value="{{ $selected['Username'] }}"><h2 class="portal-heading text-2xl md:col-span-2">Edit attributes</h2>
             @foreach(['email'=>'Email','given_name'=>'First name','family_name'=>'Last name','phone_number'=>'Phone number'] as $name=>$label)<label class="portal-label">{{ $label }}<input class="portal-input mt-2 block w-full rounded-xl border px-4 py-3" name="{{ $name }}" value="{{ $attributes[$name] ?? '' }}"></label>@endforeach

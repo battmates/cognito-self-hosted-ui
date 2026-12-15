@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\AdminUsersController;
+use App\Http\Controllers\AuthenticatorController;
 use App\Http\Controllers\AuthPortalController;
 use App\Http\Controllers\EmailTrackingController;
 use App\Http\Controllers\OAuthController;
@@ -44,6 +45,8 @@ Route::middleware(PortalSession::class)->group(function () {
     Route::get('/logout', [AuthPortalController::class, 'logout'])->name('portal.logout');
     Route::get('/profile', [AuthPortalController::class, 'profile'])->name('portal.profile');
     Route::put('/profile', [AuthPortalController::class, 'updateProfile'])->middleware('throttle:10,1')->name('portal.profile.update');
+    Route::get('/profile/authenticator', [AuthenticatorController::class, 'show'])->name('portal.authenticator');
+    Route::post('/profile/authenticator', [AuthenticatorController::class, 'update'])->middleware('throttle:8,1,mfa-settings')->name('portal.authenticator.update');
     Route::put('/profile/password', [AuthPortalController::class, 'updatePassword'])->middleware('throttle:6,1')->name('portal.profile.password');
 
     Route::get('/oauth2/authorize', [AuthPortalController::class, 'login']);
@@ -57,6 +60,8 @@ Route::middleware([PortalSession::class, RequirePortalAdmin::class])->group(func
     Route::get('/admin/roles', [AdminUsersController::class, 'roles'])->middleware('throttle:30,1')->name('portal.admin.roles');
     Route::get('/admin/users', [AdminUsersController::class, 'index'])->middleware('throttle:120,1')->name('portal.admin.users');
     Route::post('/admin/users', [AdminUsersController::class, 'update'])->middleware('throttle:10,1')->name('portal.admin.users.update');
+    Route::post('/admin/users/authenticator-reset', \App\Http\Controllers\AdminAuthenticatorController::class)
+        ->middleware('throttle:6,1,admin-mfa')->name('portal.admin.users.authenticator-reset');
     Route::post('/admin/users/create', [AdminUsersController::class, 'create'])->middleware('throttle:10,1')->name('portal.admin.users.create');
     Route::post('/admin/users/attributes', [AdminUsersController::class, 'attributes'])->middleware('throttle:10,1')->name('portal.admin.users.attributes');
     Route::get('/admin/email-tracking', [EmailTrackingController::class, 'index'])->middleware('throttle:30,1')->name('portal.admin.email-tracking');

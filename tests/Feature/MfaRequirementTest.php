@@ -81,7 +81,10 @@ class MfaRequirementTest extends TestCase
         $this->identity->shouldReceive('setAuthenticator')->once()->with('access', true, false)->andReturnUsing(function () {
             $this->enabled = true;
         });
-        $params = ['client_id' => 'shared-client', 'response_type' => 'code', 'redirect_uri' => 'https://staging.rockschool.io/cognito-login', 'state' => 'abc', 'scope' => 'openid email profile', 'prompt' => 'login'];
+        $params = ['client_id' => 'shared-client', 'response_type' => 'code', 'redirect_uri' => 'https://staging.rockschool.io/cognito-login', 'state' => 'abc', 'scope' => 'openid email profile', 'prompt' => 'login',
+            'code_challenge_method' => 'S256',
+            'code_challenge' => rtrim(strtr(base64_encode(hash('sha256', str_repeat('v', 43), true)), '+/', '-_'), '='),
+        ];
         $this->post('/login', $params + ['email' => 'customer', 'password' => 'test'])->assertRedirect('/profile/authenticator');
         $this->withCookie(config('session.cookie'), session()->getId());
         $this->get('/')->assertRedirect('/profile/authenticator');

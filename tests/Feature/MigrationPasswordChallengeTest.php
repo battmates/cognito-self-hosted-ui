@@ -112,6 +112,8 @@ class MigrationPasswordChallengeTest extends TestCase
         $setup = $this->startHttp();
         $this->postJson('/login/migration-password', ['challenge' => $setup['challenge_id'], 'password' => 'NewPassword123!', 'password_confirmation' => 'DifferentPassword123!'])
             ->assertUnprocessable()->assertJsonValidationErrors('password');
+        $this->postJson('/login/migration-password', ['challenge' => $setup['challenge_id'], 'password' => 'Password123中文！', 'password_confirmation' => 'Password123中文！'])
+            ->assertUnprocessable()->assertJsonValidationErrors('password');
         $this->postJson('/login/migration-password', ['challenge' => $setup['challenge_id'], 'password' => 'weak', 'password_confirmation' => 'weak'])
             ->assertUnprocessable()->assertJsonValidationErrors('password');
     }

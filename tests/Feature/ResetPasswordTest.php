@@ -58,7 +58,22 @@ class ResetPasswordTest extends TestCase
 
     public static function weakPasswords(): array
     {
-        return [['weak'], ['lowercase123!'], ['UPPERCASE123!'], ['WithoutNumbers!'], ['WithoutSymbols123']];
+        return [['weak'], ['lowercase123!'], ['UPPERCASE123!'], ['WithoutNumbers!'], ['WithoutSymbols123'], ['Password123中文'], ['Password123！'], ['Password123£'], [' Password123!'], ['Password123! ']];
+    }
+
+    public function test_unicode_is_preserved_with_each_cognito_symbol(): void
+    {
+        Http::fake(['*' => Http::response([])]);
+        $this->withoutMiddleware(\Illuminate\Routing\Middleware\ThrottleRequests::class);
+        foreach (array_map('chr', range(33, 126)) as $symbol) {
+            if (ctype_alnum($symbol)) {
+                continue;
+            }
+            $password = 'Password123中文'.$symbol;
+            $this->post('/reset-password', $this->input(['password' => $password, 'password_confirmation' => $password]))
+                ->assertRedirect();
+            Http::assertSent(fn ($request) => $request['Password'] === $password);
+        }
     }
 
     public function test_mismatched_confirmation_keeps_both_entered_passwords(): void

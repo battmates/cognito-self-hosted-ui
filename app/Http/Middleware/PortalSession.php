@@ -25,7 +25,7 @@ class PortalSession
                 }
             }
         }
-        $response = $next($request);
+        $response = \App\Services\MfaRequirement::guard($request) ?? $next($request);
         $response->headers->set('Cache-Control', 'no-store, private');
         $response->headers->set('Referrer-Policy', 'no-referrer');
         $response->headers->set('X-Content-Type-Options', 'nosniff');

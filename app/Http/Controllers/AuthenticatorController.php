@@ -56,6 +56,8 @@ class AuthenticatorController
         }
 
         return view('portal.authenticator', compact('state', 'status', 'error', 'key', 'uri') + [
+            'required' => $request->attributes->get('mfa.required', false),
+            'enrol' => $request->attributes->get('mfa.enrol', false),
             'authStatus' => $request->session()->get('auth.status'),
         ]);
     }
@@ -66,6 +68,11 @@ class AuthenticatorController
         $action = $request->input('action');
         $session = $request->session();
         $back = to_route('portal.authenticator');
+        if ($request->attributes->get('mfa.required') && ($action === 'disable' || $session->get('authenticator.action') === 'disable')) {
+            $session->forget('authenticator');
+
+            return $back->withErrors(['mfa' => 'An authenticator app is required for your account.']);
+        }
         if ($action === 'cancel') {
             $session->forget('authenticator');
 
@@ -130,6 +137,18 @@ class AuthenticatorController
                         return $back->withErrors(['mfa' => 'Your app was verified but we could not confirm your sign-in preference. Keep the new entry and check your settings before signing out.']);
                     }
 
+                    $session->put('auth.totp_verified', $session->get('auth.status.user.subject'));
+                    if ($request->attributes->get('mfa.enrol')) {
+                        $journey = $session->get('portal.authorization');
+                        if ($journey && $journey['expires_at'] > time()) {
+                            $session->put('portal.journeys.'.$journey['request_id'].'.prompt', null);
+
+                            return to_route('portal.login', ['portal_request' => $journey['request_id']]);
+                        }
+
+                        return to_route('portal.home')->with('portal.notice', 'Authenticator app enabled.');
+                    }
+
                     return $back->with('portal.notice', 'Authenticator app enabled. Use your new code next time you sign in with your password.');
                 }
                 abort_unless($action === 'challenge' && isset($state['challenge']), 400);
@@ -141,6 +160,7 @@ class AuthenticatorController
             abort_unless($subject && ($result['user']['subject'] ?? null) === $subject, 403);
             if ($state['action'] === 'disable') {
                 $this->identity->setAuthenticator($token, false);
+                $session->forget('auth.totp_verified');
 
                 return $back->with('portal.notice', 'Authenticator app turned off. Other verification methods are unchanged.');
             }

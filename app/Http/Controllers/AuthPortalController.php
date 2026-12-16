@@ -218,7 +218,7 @@ class AuthPortalController extends Controller
         return $request->expectsJson() ? response()->json(['redirect' => $response->getTargetUrl()]) : $response;
     }
 
-    private function acceptAuthentication(Request $request, array $result): RedirectResponse
+    private function acceptAuthentication(Request $request, array $result, bool $totpVerified = false): RedirectResponse
     {
         if (isset($result['challenge'])) {
             $request->session()->forget(['auth.status', 'auth.tokens']);
@@ -227,12 +227,16 @@ class AuthPortalController extends Controller
 
             return redirect()->route('portal.challenge', ['portal_request' => $request->session()->get('portal.authorization.request_id', 'direct')]);
         }
-        $request->session()->forget('portal.challenge');
+        $request->session()->forget(['portal.challenge', 'authenticator', 'auth.totp_verified']);
         $request->session()->regenerate();
         $request->session()->put('auth.status', ['authenticated' => true, 'user' => $result['user']]);
         $request->session()->put('auth.tokens', $result['tokens']);
 
-        return $this->completeLogin($request);
+        if ($totpVerified) {
+            $request->session()->put('auth.totp_verified', $result['user']['subject']);
+        }
+
+        return \App\Services\MfaRequirement::guard($request, true) ?? $this->completeLogin($request);
     }
 
     private function completeLogin(Request $request): RedirectResponse
@@ -277,7 +281,7 @@ class AuthPortalController extends Controller
             throw ValidationException::withMessages(['code' => $exception->getMessage()]);
         }
 
-        return $this->acceptAuthentication($request, $result);
+        return $this->acceptAuthentication($request, $result, $challenge['name'] === 'SOFTWARE_TOKEN_MFA');
     }
 
     public function storeRegistration(Request $request): RedirectResponse

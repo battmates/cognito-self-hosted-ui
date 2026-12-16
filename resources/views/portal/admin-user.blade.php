@@ -43,6 +43,26 @@
     @php $operator = request()->attributes->get('portal.actor', []); @endphp
     <section id="authenticator" class="portal-card w-full rounded-xl border p-6 lg:p-8 space-y-5">
         <h2 class="portal-heading text-2xl">Authenticator app</h2>
+        @php $required = config('sso.mfa_policy') && \App\Services\MfaRequirement::required($selected); @endphp
+        @if(config('sso.mfa_policy') && !\App\Services\CognitoDirectory::federatedProvider($selected))
+            <p class="portal-copy">Two-step verification is <strong>{{ $required ? 'required' : 'optional' }}</strong> for this account.</p>
+            @if(\App\Http\Controllers\AdminAuthenticatorController::eligible($operator, $selected))
+                <details>
+                    <summary class="cursor-pointer font-semibold text-[#3da7c7]">{{ $required ? 'Make MFA optional' : 'Require MFA' }}</summary>
+                    <form method="POST" action="{{ route('portal.admin.users.authenticator-policy') }}" class="mt-4 space-y-5 max-w-xl">
+                        @csrf
+                        <input type="hidden" name="username" value="{{ $selected['Username'] }}">
+                        <input type="hidden" name="subject" value="{{ $attributes['sub'] }}">
+                        <input type="hidden" name="required" value="{{ $required ? 'false' : 'true' }}">
+                        <p class="portal-copy">{{ $required ? 'The user can turn off their authenticator. Any existing authenticator stays active.' : 'The user must set up an authenticator before continuing to the portal or linked apps. They cannot turn it off while it is required.' }}</p>
+                        @include('portal.partials.operator-confirmation')
+                        <button class="rounded-xl px-6 py-3 font-semibold text-white bg-[#3da7c7]">Confirm change</button>
+                    </form>
+                </details>
+            @elseif(($attributes['email_verified'] ?? '') !== 'true')
+                <p class="portal-copy">Verify the customer’s email before changing this requirement.</p>
+            @endif
+        @endif
         @if($provider = \App\Services\CognitoDirectory::federatedProvider($selected))
             <p class="portal-copy">Security settings are managed by {{ $provider }}.</p>
         @elseif(!\App\Http\Controllers\AdminAuthenticatorController::enabled($selected))
@@ -54,16 +74,8 @@
                     @csrf
                     <input type="hidden" name="username" value="{{ $selected['Username'] }}">
                     <input type="hidden" name="subject" value="{{ $attributes['sub'] }}">
-                    <p class="portal-copy">This removes the authenticator for <strong>{{ $selected['Username'] }}</strong>. They may sign in with just their password until they set up a new authenticator in their profile.</p>
-                    <label class="flex gap-2"><input type="checkbox" name="verified_identity" required value="1">I have verified the customer’s identity.</label>
-                    <label class="block">Your own RSL password
-                        <input class="portal-input w-full mt-2 rounded-xl border px-4 py-3" type="password" name="current_password" autocomplete="current-password" required>
-                    </label>
-                    @if(\App\Http\Controllers\AdminAuthenticatorController::enabled($operator))
-                        <label class="block">Your own authenticator code
-                            <input class="portal-input w-full mt-2 rounded-xl border px-4 py-3" name="operator_code" inputmode="numeric" pattern="[0-9]{6}" autocomplete="one-time-code" required>
-                        </label>
-                    @endif
+                    <p class="portal-copy">This removes the authenticator for <strong>{{ $selected['Username'] }}</strong>. {{ $required ? 'They must set up a new authenticator before continuing.' : 'They may sign in with just their password until they set up a new authenticator in their profile.' }}</p>
+                    @include('portal.partials.operator-confirmation')
                     <button class="rounded-xl px-6 py-3 font-semibold text-white bg-[#b53c3c]">Confirm authenticator reset</button>
                 </form>
             </details>

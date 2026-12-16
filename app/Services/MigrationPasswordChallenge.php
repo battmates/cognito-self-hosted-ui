@@ -46,12 +46,7 @@ class MigrationPasswordChallenge
         }
         try {
             $pending = $this->pending($sessionId, $id);
-            $rules = ['required', 'string', 'max:256', 'min:'.$pending['requirements']['minimum_length'], 'not_regex:/\A\s|\s\z/u'];
-            foreach (['uppercase' => '/[A-Z]/', 'lowercase' => '/[a-z]/', 'numbers' => '/[0-9]/', 'symbols' => '/[^a-zA-Z0-9\s]/u'] as $requirement => $pattern) {
-                if ($pending['requirements'][$requirement]) {
-                    $rules[] = 'regex:'.$pattern;
-                }
-            }
+            $rules = CognitoPasswordRules::forPolicy($pending['requirements']);
             Validator::make(['password' => $password], ['password' => $rules], [
                 'password.not_regex' => 'Your new password must have no whitespace at the start or end.',
                 'password.regex' => 'Your new password must meet all the requirements shown above.',

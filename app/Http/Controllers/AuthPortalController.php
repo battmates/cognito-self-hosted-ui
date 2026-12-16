@@ -7,6 +7,7 @@ use App\Exceptions\MigrationPasswordRequiredException;
 use App\Services\AuthorizationBroker;
 use App\Services\CognitoIdentityService;
 use App\Services\CognitoDirectory;
+use App\Services\CognitoPasswordRules;
 use App\Services\ProfileSynchronization;
 use App\Services\LoginProgress;
 use App\Services\MigrationPasswordChallenge;
@@ -431,14 +432,7 @@ class AuthPortalController extends Controller
     private function passwordRules(): array
     {
         $requirements = app(CognitoDirectory::class)->migrationPasswordPolicy();
-        $rules = ['required', 'string', 'confirmed', 'max:256', 'min:'.$requirements['minimum_length']];
-        foreach (['uppercase' => '/[A-Z]/', 'lowercase' => '/[a-z]/', 'numbers' => '/[0-9]/', 'symbols' => '/[^a-zA-Z0-9\s]/u'] as $requirement => $pattern) {
-            if ($requirements[$requirement]) {
-                $rules[] = 'regex:'.$pattern;
-            }
-        }
-
-        return $rules;
+        return [...CognitoPasswordRules::forPolicy($requirements), 'confirmed'];
     }
 
     private function passwordMessages(): array
@@ -446,6 +440,7 @@ class AuthPortalController extends Controller
         return [
             'password.min' => self::PASSWORD_REQUIREMENTS_MESSAGE,
             'password.regex' => self::PASSWORD_REQUIREMENTS_MESSAGE,
+            'password.not_regex' => 'Your new password must have no whitespace at the start or end.',
         ];
     }
 
@@ -626,7 +621,7 @@ class AuthPortalController extends Controller
             'socialProviders' => $this->identity->socialProviders(),
             'applications' => $applications,
             'passwordRequirements' => in_array($page, ['login', 'register', 'reset-password'], true)
-                ? app(CognitoDirectory::class)->migrationPasswordPolicy() : null,
+                ? app(CognitoDirectory::class)->migrationPasswordPolicy() + ['no_edge_whitespace' => true] : null,
             'usernamePattern' => '(?!'.self::USERNAME_EMAIL_PATTERN.'$)'.self::USERNAME_CHARACTERS.'{1,'.self::USERNAME_MAX_LENGTH.'}',
             'usernameEmailPattern' => self::USERNAME_EMAIL_PATTERN,
             'usernameMaxLength' => self::USERNAME_MAX_LENGTH,

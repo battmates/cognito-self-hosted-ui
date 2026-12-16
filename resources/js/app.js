@@ -1,3 +1,4 @@
+import { passwordChecks } from './password-policy';
 import './bootstrap';
 import './login-progress';
 
@@ -7,8 +8,7 @@ for (const form of document.querySelectorAll('[data-password-validation]')) {
     const confirmation = form.elements.password_confirmation;
     const checkPassword = () => {
         const value = password.value;
-        const met = { minimum_length: Array.from(value).length >= rules.minimum_length,
-            uppercase: /[A-Z]/.test(value), lowercase: /[a-z]/.test(value), numbers: /[0-9]/.test(value), symbols: /[^a-zA-Z0-9\s]/u.test(value) };
+        const met = passwordChecks(value, rules);
         form.querySelectorAll('[data-requirement]').forEach((item) => {
             const passed = met[item.dataset.requirement];
             item.classList.toggle('is-met', passed);

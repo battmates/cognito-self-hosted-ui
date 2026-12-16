@@ -1,3 +1,4 @@
+import { passwordChecks } from './password-policy';
 const form = document.querySelector('[data-login-form]');
 const dialog = document.getElementById('login-progress-dialog');
 
@@ -126,9 +127,7 @@ if (form && dialog && typeof dialog.showModal === 'function') {
         const rules = pendingSetup?.requirements;
         if (!rules) return;
         const value = newPassword.value;
-        const met = { minimum_length: Array.from(value).length >= rules.minimum_length,
-            uppercase: /[A-Z]/.test(value), lowercase: /[a-z]/.test(value), numbers: /[0-9]/.test(value), symbols: /[^a-zA-Z0-9\s]/u.test(value),
-            no_edge_whitespace: value !== '' && !/^\s|\s$/u.test(value) };
+        const met = passwordChecks(value, rules);
         requirementsList.querySelectorAll('[data-requirement]').forEach((item) => {
             const passed = met[item.dataset.requirement];
             item.classList.toggle('is-met', passed);
@@ -159,7 +158,7 @@ if (form && dialog && typeof dialog.showModal === 'function') {
         passwordForm.elements.challenge.value = data.challenge_id;
         passwordForm.elements.login_progress.value = form.elements.login_progress.value;
         newPassword.minLength = data.requirements.minimum_length;
-        const labels = { minimum_length: `At least ${data.requirements.minimum_length} characters`, uppercase: 'An uppercase letter', lowercase: 'A lowercase letter', numbers: 'A number', symbols: 'A symbol', no_edge_whitespace: 'No whitespace at the start or end' };
+        const labels = { minimum_length: `At least ${data.requirements.minimum_length} characters`, uppercase: 'An uppercase letter', lowercase: 'A lowercase letter', numbers: 'A number', symbols: 'A symbol such as !, @ or #', no_edge_whitespace: 'No whitespace at the start or end' };
         requirementsList.replaceChildren(...Object.entries(labels).filter(([key]) => data.requirements[key]).map(([key, label]) => {
             const item = document.createElement('li');
             item.dataset.requirement = key;
